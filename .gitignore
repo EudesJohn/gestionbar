@@ -11,3 +11,18 @@ playwright-report/
 .vercel
 .env*
 !.env.example
+
+# Private operational documents and local exports.
+docs/private/
+docs/internal/
+docs/MISE_EN_SERVICE.md
+docs/SECURITE.md
+docs/PHASE_1.md
+security/firewall-api.json
+scripts/provision-test-accounts.mjs
+scripts/verify-deployed-accounts.mjs
+*.pem
+*.key
+*.p12
+*.pfx
+*.log

@@ -2,9 +2,9 @@
 
 ## Nom affiché
 
-Dans **Paramètres → Mon compte → Nom de l’administrateur**, l’administrateur peut modifier son propre nom (2 à 150 caractères). La session avec double authentification est vérifiée par le serveur. La cible est toujours le compte connecté ; il n’est pas possible de transmettre l’identifiant d’un autre compte.
+Dans **Paramètres → Mon compte → Nom de l’administrateur**, l’administrateur peut modifier le nom affiché dans l’application.
 
-Le nom est enregistré dans `profiles.name`, la source utilisée par l’en-tête, le message de bienvenue et la liste des comptes. Le déclencheur d’audit existant conserve l’ancienne et la nouvelle valeur. Un changement de nom ne modifie pas les identifiants de connexion. Aucune nouvelle migration SQL n’est nécessaire.
+Ce nom apparaît dans l’en-tête, le message de bienvenue et la liste des comptes. Sa modification ne change pas les identifiants de connexion.
 
 ## Vues graphiques
 
@@ -14,7 +14,7 @@ Le tableau de bord comporte huit vues :
 - anneau des encaissements cash / Mobile Money ;
 - classement des ventes par produit ;
 - classement des ventes par serveuse ;
-- courbes de marge brute et de dépenses ;
+- courbes des recettes remises et des dépenses ;
 - courbes des manquants et des crédits clients ;
 - anneau des dettes restant dues ;
 - barres de stock avec repère de seuil d’alerte.
@@ -26,11 +26,11 @@ Les valeurs d’un graphique se consultent au survol, au toucher ou avec les fl�
 ## Signification des chiffres
 
 - Seules les fiches validées alimentent les ventes. Les fiches annulées sont exclues.
-- Les prix d’achat et de vente historiques des lignes sont utilisés, même si le catalogue a changé.
+- Les prix d’achat et de vente historiques des lignes sont utilisés, même si le catalogue a changé. Les fiches saisies en montants globaux ne sont jamais ventilées artificiellement par produit.
 - La comparaison utilise exactement le même nombre de jours immédiatement avant la période sélectionnée.
 - Un jour sans fiche est affiché à zéro ; le calendrier le distingue d’un jour enregistré sans ventes. La moyenne par jour utilise uniquement les jours avec au moins une fiche.
 - Une serveuse dont le contrat est terminé reste visible dans ses résultats historiques.
-- La marge brute peut être négative. Elle ne représente pas le bénéfice net : salaires, charges fixes et pertes d’inventaire sont exclus.
+- Une marge historique peut être calculée uniquement sur les anciennes fiches détaillées par produit. Les fiches globales affichent les remises, dépenses, manquants et crédits, sans inventer une marge par produit. Une marge historique ne représente pas le bénéfice net : salaires, charges fixes et pertes d’inventaire sont exclus.
 - Les graphiques « Dettes encore dues » et « Réserve & seuils de stock » affichent l’état actuel toutes dates confondues, indépendamment du filtre historique. Cette distinction est indiquée dans leur titre ou leur description.
 - Une période vide affiche un état sans données. Les données de démonstration restent séparées de la base réelle.
 

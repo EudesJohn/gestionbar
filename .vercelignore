@@ -7,3 +7,12 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 scripts/
+docs/
+security/
+tests/
+README.md
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
