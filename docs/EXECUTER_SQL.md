@@ -1,0 +1,54 @@
+# Exécuter la livraison SQL complète
+
+Le fichier prêt à copier est [supabase/livraison_complete.sql](../supabase/livraison_complete.sql).
+Il contient intégralement les migrations 006 à 012, dans l’ordre, avec détection
+des étapes déjà installées et une transaction commune. Les sources de référence
+restent les fichiers de `supabase/migrations/`.
+
+## Base concernée
+
+Utiliser la base existante de Comptoir, avec ses migrations 001 à 005 déjà
+installées. Le script vérifie ces prérequis avant les changements. Il accepte
+également une base qui possède déjà 006, 007 ou une partie des étapes V4
+complètement installées. Une étape reconnue n’est pas rejouée : le stock n’est
+donc pas reconverti lors d’une seconde exécution.
+
+La migration 007 est réexécutable et maintient le réglage actuel du projet :
+l’authentification MFA n’est pas obligatoire. Les rôles, limites de session,
+révocations et contrôles serveur du projet sont conservés.
+
+## Exécution dans Supabase
+
+1. Synchroniser les opérations en attente sur les appareils, puis fermer les
+   anciennes sessions pendant la mise à jour.
+2. Dans le projet Supabase concerné, ouvrir **SQL Editor → New query** avec le
+   rôle `postgres`.
+3. Ouvrir `supabase/livraison_complete.sql`, copier **tout le fichier**, puis
+   l’exécuter en une seule requête. Il ne contient aucune variable à remplacer.
+4. Le résultat final doit indiquer `Livraison SQL 006 a 012 terminee`, avec tous
+   les contrôles à `true`.
+5. Vérifier les familles, conditionnements et prix hérités dans le catalogue,
+   puis enregistrer le comptage initial réel, réserve et comptoir compris.
+
+Une erreur de prérequis ou un état partiellement installé annule la transaction
+commune. Le script ne supprime aucune table et ne remet pas la base à zéro.
+Il n’ajoute aucun compte, mot de passe ou exemple métier. Les prix par casier
+historiques sont convertis en prix unitaires entiers selon le conditionnement
+connu ; les quantités, dénominations et prix originaux restent archivés.
+
+Le fichier installe la partie base de données : familles, stock, inventaires,
+statistiques, sanctions, périodes, paiements, versions de bulletins, RLS et audit.
+Les écrans, l’export PDF, l’impression et le partage WhatsApp utilisent le code
+de l’application et nécessitent sa publication correspondante.
+
+## Régénérer et vérifier le fichier
+
+```powershell
+npm run build:sql
+npm run test:sql
+```
+
+Ces tests emploient PostgreSQL embarqué (PGlite), sans connexion ni écriture dans
+la base Supabase distante. Ils vérifient la mise à jour depuis plusieurs états,
+la répétition sans reconversion du stock, la conservation des bulletins et
+l’annulation complète si une étape intermédiaire est incohérente.

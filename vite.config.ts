@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => {
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['icon.svg'],
+      includeAssets: ['icon.svg','guide-v4.pdf','guide-v4.html','manuel-utilisation.pdf','manuel-utilisation.html'],
       manifest: {
         name: 'Comptoir — Gestion de bar',
         short_name: 'Comptoir',

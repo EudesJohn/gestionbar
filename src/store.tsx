@@ -1,24 +1,33 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { supabase } from './lib/supabase';
-import { createDemoData, emptyData } from './lib/seed';
+import { createDemoData, emptyData,upgradeDemoData } from './lib/seed';
 import { allowed, applyCommand } from './lib/domain';
+import { applyLocalCommand, projectPending, referenceForDebt, resolveCommand } from './lib/offline';
 import { uid } from './lib/format';
-import { IDLE_TIMEOUT_MS, safeError, sessionDeadline } from './lib/security';
-import { addQueue, clearSnapshot, deleteQueue, isVaultUnlocked, listQueue, lockVault, readSnapshot, saveSnapshot, unlockVault, updateQueue } from './lib/private-storage';
+import { IDLE_TIMEOUT_MS, SESSION_LIMIT_MS, safeError, sessionDeadline } from './lib/security';
+import { addQueue, clearSnapshot, commitSnapshot, deleteQueue, hasOfflineAccess, isVaultUnlocked, listQueue, lockVault, readSnapshot, saveQueuedCommand, saveSnapshot, unlockOfflineVault, unlockVault, updateQueue } from './lib/private-storage';
 import type { Snapshot } from './lib/private-storage';
 import type { Command, Data, Profile, QueuedCommand } from './types';
 
 const demoProfile: Profile = { id: 'demo-admin', name: 'Eudes Johnson', role: 'admin' };
-export interface MfaState { factorId?: string; needsEnrollment: boolean }
+const demoProfiles: Profile[] = [demoProfile, { id: 'demo-manager', name: 'Robert Gérant', role: 'manager' }];
 interface Store {
   data: Data; profile: Profile | null; profiles: Profile[]; loading: boolean; busy: boolean;
-  online: boolean; demo: boolean; pending: QueuedCommand[]; error: string; mfa: MfaState | null;
+  online: boolean; demo: boolean; pending: QueuedCommand[]; error: string; needsAuthentication: boolean;
   execute: (c: Command) => Promise<'saved' | 'queued'>; sync: () => Promise<void>; discard: (id: string) => Promise<void>;
-  signIn: (email: string, password: string) => Promise<void>; signOut: () => Promise<void>; finishMfa: () => Promise<void>;
+  signIn: (email: string, password: string, local?: boolean) => Promise<void>; signOut: () => Promise<void>;
 }
 const Context = createContext<Store | null>(null);
 const activityKey = (id: string) => `comptoir-activity-${id}`;
+const ownerKey = 'comptoir-local-owner';
+const unlockKey = 'comptoir-local-unlocked-at';
+class RemoteError extends Error {
+  constructor(readonly detail: string, readonly status: number, readonly code?: string) { super(safeError(detail)); }
+}
+const expired = (e: unknown) => e instanceof RemoteError && (/SESSION_EXPIRED|JWT expired|Invalid JWT/i.test(e.detail) || e.status === 401);
+const denied = (e: unknown) => e instanceof RemoteError && !expired(e) && (e.status === 403 || /SESSION_REVOKED|attribution d’un rôle/.test(e.detail));
+const transient = (e: unknown) => e instanceof RemoteError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Data>(emptyData);
@@ -29,235 +38,298 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState(navigator.onLine);
   const [pending, setPending] = useState<QueuedCommand[]>([]);
   const [error, setError] = useState('');
-  const [mfa, setMfa] = useState<MfaState | null>(null);
-  const stateRef = useRef({ data, profile }); stateRef.current = { data, profile };
+  const [needsAuthentication, setNeedsAuthentication] = useState(false);
+  const stateRef = useRef({ data, profile });
+  const base = useRef<Snapshot | undefined>(undefined);
   const lock = useRef(false); const owner = useRef(''); const generation = useRef(0);
-  const signingIn = useRef(false); const signingOut = useRef(false); const expiresAt = useRef(0);
+  const changingAuth = useRef(false); const authenticated = useRef(false); const expiresAt = useRef(0);
+  const broadcast = useRef<BroadcastChannel | null>(null);
+  const refreshRequested = useRef(false);
 
   const clearView = useCallback(() => {
-    const cleared = emptyData(); stateRef.current = { data: cleared, profile: null };
+    const cleared = emptyData(); base.current = undefined; stateRef.current = { data: cleared, profile: null };
     setData(cleared); setProfile(null); setProfiles([]); setPending([]);
   }, []);
-  const refreshQueue = useCallback(async () => {
-    const who = owner.current; const list = await listQueue(who);
-    if (owner.current === who) setPending(list);
-    return list;
+  const showSnapshot = useCallback(async (snapshot: Snapshot, who: string) => {
+    const list = await listQueue(who);
+    if (owner.current !== who) return;
+    base.current = snapshot;
+    const projected = projectPending(snapshot.data, list, snapshot.profile);
+    stateRef.current = { data: projected.data, profile: snapshot.profile };
+    setData(projected.data); setProfile(snapshot.profile); setProfiles(snapshot.profiles);
+    setPending(list.map(item => projected.blocked?.id === item.id ? { ...item, error: projected.blocked.error } : item));
   }, []);
+  const setAuthentication = useCallback((ready: boolean) => { authenticated.current = ready; setNeedsAuthentication(!ready); }, []);
   const signOut = useCallback(async () => {
-    if (!supabase || signingOut.current) return;
-    signingOut.current = true;
+    if (!supabase || changingAuth.current) return;
+    changingAuth.current = true;
     const who = owner.current;
-    owner.current = ''; generation.current++; clearView(); setMfa(null); setError(''); setLoading(true);
-    // Hide data and erase the local key before any network request.
+    owner.current = ''; generation.current++; clearView(); setError(''); setAuthentication(false);
+    sessionStorage.removeItem(ownerKey); sessionStorage.removeItem(unlockKey);
+    if (who) { sessionStorage.removeItem(activityKey(who)); await lockVault(who, { preserveSnapshot: true }); }
     try {
-      if (who) { sessionStorage.removeItem(activityKey(who)); await lockVault(who); }
-      if (navigator.onLine) {
-        const { error: revokeError } = await supabase.rpc('revoke_current_session');
-        if (revokeError) setError('La session locale est fermée. La révocation à distance n’a pas pu être confirmée.');
-      }
+      if (navigator.onLine) { await supabase.rpc('revoke_current_session'); await supabase.auth.signOut({ scope: 'local' }); }
+    } finally {
+      const project = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0];
+      sessionStorage.removeItem(`sb-${project}-auth-token`);
+      changingAuth.current = false; setLoading(false);
     }
-    finally {
-      try { await supabase.auth.signOut({ scope: 'local' }); }
-      finally {
-        const project = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0];
-        sessionStorage.removeItem(`sb-${project}-auth-token`);
-        signingOut.current = false; setLoading(false);
-      }
-    }
-  }, [clearView]);
-  const fetchRemote = useCallback(async () => {
-    if (!supabase || !owner.current) return;
-    const who = owner.current; const token = generation.current;
-    const { data: result, error: rpcError, status } = await supabase.rpc('get_snapshot');
-    if (owner.current !== who || token !== generation.current) return;
-    if (rpcError) {
-      if ((status >= 400 && status < 500 && status !== 408 && status !== 429) || rpcError.code === 'P0001') {
-        clearView(); await clearSnapshot(who);
-      }
-      throw new Error(safeError(rpcError.message));
-    }
-    const snapshot = result as Snapshot;
-    if (!['admin', 'manager'].includes(snapshot.profile.role) || snapshot.data.securityVersion !== 1) {
-      clearView(); await clearSnapshot(who);
-      throw new Error('La mise à jour de sécurité de la base est nécessaire avant de continuer.');
-    }
-    await saveSnapshot(who, snapshot);
-    if (owner.current !== who || token !== generation.current) { await clearSnapshot(who); return; }
-    setData(snapshot.data); setProfile(snapshot.profile); setProfiles(snapshot.profiles);
-    stateRef.current = { data: snapshot.data, profile: snapshot.profile };
-  }, [clearView]);
+  }, [clearView, setAuthentication]);
 
-  const loadSession = useCallback(async (userId?: string) => {
-    const token = ++generation.current; setLoading(true); setError('');
-    const previousOwner = owner.current;
-    owner.current = userId || (supabase ? '' : 'demo'); clearView(); setMfa(null);
+  const readRemote = useCallback(async (): Promise<Snapshot> => {
+    const { data: result, error: rpcError, status } = await supabase!.rpc('get_snapshot');
+    if (rpcError) throw new RemoteError(rpcError.message, status, rpcError.code);
+    const snapshot = result as Snapshot;
+    if (!snapshot || !['admin', 'manager'].includes(snapshot.profile.role) || snapshot.data.securityVersion !== 1) {
+      throw new RemoteError('La mise à jour de sécurité de la base est nécessaire avant de continuer.', 403);
+    }
+    return snapshot;
+  }, []);
+  const handleRemoteError = useCallback(async (e: unknown, who: string) => {
+    if (owner.current !== who) return;
+    if (denied(e)) {
+      await clearSnapshot(who); await signOut();
+    } else if (expired(e)) {
+      setAuthentication(false);
+    } else if (transient(e)) {
+      setOnline(false);
+    }
+    setError(e instanceof Error ? e.message : 'Serveur indisponible. Les opérations restent enregistrées sur cet appareil.');
+  }, [setAuthentication, signOut]);
+
+  // Serialize IndexedDB + RPC writes across tabs as well as within this React tree.
+  const exclusive = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
+    if (lock.current) throw new Error('Une opération est en cours. Veuillez patienter.');
+    lock.current = true; setBusy(true);
     try {
-      if (!supabase) {
-        const cached = await readSnapshot('demo'); const next = cached?.data || createDemoData();
-        if (token !== generation.current) return;
-        setData(next); setProfile(demoProfile); stateRef.current = { data: next, profile: demoProfile };
-        await saveSnapshot('demo', { data: next, profile: demoProfile, profiles: [] }); return;
-      }
-      if (!userId) { if (previousOwner) await lockVault(previousOwner); return; }
-      if (previousOwner && previousOwner !== userId) await lockVault(previousOwner);
-      if (!isVaultUnlocked(userId)) { setError('Reconnectez-vous pour déverrouiller les données de cet appareil.'); return; }
-      const { data: current, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError || !current.session) throw new Error('Reconnectez-vous pour continuer.');
-      expiresAt.current = sessionDeadline(current.session.access_token);
-      const lastActivity = Number(sessionStorage.getItem(activityKey(userId)) || 0);
-      if (expiresAt.current <= Date.now() || Date.now() - lastActivity >= IDLE_TIMEOUT_MS) {
-        await signOut(); setError('Votre session a expiré. Reconnectez-vous.'); return;
-      }
-      if (!navigator.onLine) {
-        const cached = await readSnapshot(userId);
-        if (!cached || cached.data.securityVersion !== 1) throw new Error('Une connexion Internet est nécessaire pour vérifier votre accès.');
-        if (token !== generation.current) return;
-        setData(cached.data); setProfile(cached.profile); setProfiles(cached.profiles);
-        stateRef.current = { data: cached.data, profile: cached.profile }; await refreshQueue(); return;
-      }
-      const { data: security, error: statusError } = await supabase.rpc('get_security_status');
-      if (statusError || security?.securityVersion !== 1) {
-        if (statusError?.code === 'PGRST202') throw new Error('La mise à jour de sécurité de la base doit être installée.');
-        throw new Error(safeError(statusError?.message || 'Vérification de sécurité indisponible.'));
-      }
-      const { data: level, error: levelError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      if (levelError) throw new Error('Impossible de vérifier la double authentification.');
-      if (level.currentLevel !== 'aal2') {
-        const { data: factors, error: factorError } = await supabase.auth.mfa.listFactors();
-        if (factorError) throw new Error('Impossible de charger la double authentification.');
-        if (token !== generation.current) return;
-        await clearSnapshot(userId);
-        setMfa({ factorId: factors.totp[0]?.id, needsEnrollment: factors.totp.length === 0 }); return;
-      }
-      await fetchRemote(); await refreshQueue();
-    } catch (e) {
-      if (token === generation.current) { clearView(); setError(e instanceof Error ? e.message : 'Chargement impossible.'); }
-    } finally { if (token === generation.current) setLoading(false); }
-  }, [clearView, fetchRemote, refreshQueue, signOut]);
-  const sync = useCallback(async () => {
-    if (!supabase || !navigator.onLine || !owner.current || lock.current) return;
-    if (!stateRef.current.profile) { await loadSession(owner.current); return; }
-    lock.current = true; setBusy(true); setError(''); const who = owner.current;
+      if (navigator.locks) return await navigator.locks.request(`comptoir:${owner.current}`, { ifAvailable: true }, acquired => {
+        if (!acquired) throw new Error('Une autre fenêtre met les données à jour. Réessayez dans un instant.');
+        return action();
+      });
+      return await action();
+    } finally { lock.current = false; setBusy(false); }
+  }, []);
+
+  const synchronize = useCallback(async () => {
+    const who = owner.current; const token = generation.current;
+    if (!supabase || !navigator.onLine || !who || !authenticated.current || !base.current) return;
+    setError('');
     try {
-      await fetchRemote(); // Check current rights before replaying any queued command.
+      if (Date.now() - Number(sessionStorage.getItem(activityKey(who)) || 0) < 90000) {
+        const { error: touchError, status } = await supabase.rpc('touch_secure_session');
+        if (touchError) throw new RemoteError(touchError.message, status, touchError.code);
+      }
+      let remote = await readRemote();
       const list = await listQueue(who);
       for (const item of list) {
-        if (owner.current !== who || !stateRef.current.profile) return;
-        const { error: rpcError, status } = await supabase.rpc('apply_command', { p_id: item.id, p_command: item.command });
+        if (who !== owner.current || token !== generation.current) return;
+        if (item.error) { setError(`Une opération doit être vérifiée : ${item.error}`); break; }
+        let command: Command;
+        try { command = resolveCommand(item, remote.data); }
+        catch (e) { await updateQueue(who, item.id, (e as Error).message); break; }
+        // Never change the payload of a request whose server response may have been lost.
+        if (!item.serverCommand) await saveQueuedCommand(who, { ...item, serverCommand: command });
+        const { error: rpcError, status } = await supabase.rpc('apply_command', { p_id: item.id, p_command: command });
         if (rpcError) {
-          if (status >= 400 && status < 500 && status !== 408 && status !== 429) await updateQueue(who, item.id, safeError(rpcError.message));
-          setError(`Une saisie reste en attente : ${safeError(rpcError.message)}`); break;
+          const failure = new RemoteError(rpcError.message, status, rpcError.code);
+          if (expired(failure) || denied(failure) || transient(failure)) throw failure;
+          await updateQueue(who, item.id, failure.message);
+          setError(`Une opération reste à vérifier : ${failure.message}`); break;
         }
-        await deleteQueue(who, item.id);
+        remote = await readRemote();
+        if (who !== owner.current || token !== generation.current) return;
+        remote.offlineAccess = base.current?.offlineAccess;
+        // Snapshot replacement and acknowledgement are atomic, including after a browser crash.
+        await commitSnapshot(who, remote, [item.id]);
+        base.current = remote;
       }
-      await fetchRemote();
-    } catch (e) { setError(e instanceof Error ? e.message : 'Connexion impossible. Les saisies sont conservées.'); }
-    finally { try { await refreshQueue(); } finally { lock.current = false; setBusy(false); } }
-  }, [fetchRemote, loadSession, refreshQueue]);
+      if (who !== owner.current || token !== generation.current) return;
+      remote.offlineAccess = base.current?.offlineAccess;
+      await commitSnapshot(who, remote);
+      await showSnapshot(remote, who); setOnline(true);
+      broadcast.current?.postMessage({ owner: who });
+    } catch (e) {
+      await handleRemoteError(e, who);
+      if (owner.current === who && base.current) await showSnapshot(base.current, who);
+    }
+  }, [readRemote, showSnapshot, handleRemoteError]);
+  const sync = useCallback(async () => {
+    if (lock.current) { refreshRequested.current = true; return; }
+    if (changingAuth.current || !navigator.onLine || !authenticated.current) return;
+    try { await exclusive(synchronize); } catch (e) { setError((e as Error).message); }
+  }, [exclusive, synchronize]);
+  useEffect(() => {
+    if (!busy && refreshRequested.current) { refreshRequested.current = false; void sync(); }
+  }, [busy, sync]);
+
+  const activate = useCallback(async (snapshot: Snapshot, ready: boolean) => {
+    const previous = owner.current;
+    if (previous && previous !== snapshot.profile.id) await lockVault(previous, { preserveSnapshot: true });
+    generation.current++; owner.current = snapshot.profile.id;
+    sessionStorage.setItem(ownerKey, owner.current);
+    sessionStorage.setItem(unlockKey, String(Date.now()));
+    sessionStorage.setItem(activityKey(owner.current), String(Date.now()));
+    setAuthentication(ready); setError(''); await showSnapshot(snapshot, owner.current); setLoading(false);
+    void navigator.storage?.persist?.().catch(() => undefined);
+  }, [showSnapshot, setAuthentication]);
 
   useEffect(() => {
     let disposed = false;
-    if (!supabase) { void loadSession(); return; }
-    // Retire old persistent JWTs without reading or copying their values.
-    const project = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0];
-    localStorage.removeItem(`sb-${project}-auth-token`);
-    void supabase.auth.getSession().then(({ data: session }) => { if (!disposed) void loadSession(session.session?.user.id); });
-    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
-      if (signingIn.current || signingOut.current) return;
-      if (event === 'SIGNED_OUT' || (event === 'SIGNED_IN' && session?.user.id !== owner.current)) {
-        queueMicrotask(() => { if (!disposed) void loadSession(session?.user.id); });
-      }
+    const start = async () => {
+      try {
+        if (!supabase) {
+          owner.current = 'demo';
+          const cached = await readSnapshot('demo');
+          const snapshot = cached ? {...cached,data:upgradeDemoData(cached.data)} : { data: createDemoData(), profile: demoProfile, profiles: demoProfiles };
+          await saveSnapshot('demo', snapshot);
+          if (!disposed) await showSnapshot(snapshot, 'demo');
+          return;
+        }
+        const project = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0];
+        localStorage.removeItem(`sb-${project}-auth-token`);
+        const who = sessionStorage.getItem(ownerKey) || '';
+        if (!who || !isVaultUnlocked(who)) return;
+        const last = Number(sessionStorage.getItem(activityKey(who)) || 0);
+        const unlocked = Number(sessionStorage.getItem(unlockKey) || 0);
+        if (Date.now() - last >= IDLE_TIMEOUT_MS || Date.now() - unlocked >= SESSION_LIMIT_MS) {
+          await lockVault(who, { preserveSnapshot: true }); return;
+        }
+        const cached = await readSnapshot(who);
+        if (!cached || !hasOfflineAccess(cached) || disposed) return;
+        owner.current = who; await showSnapshot(cached, who); setAuthentication(false);
+        if (!navigator.onLine) return;
+        const { data: current } = await supabase.auth.getSession();
+        if (current.session?.user.id === who) {
+          expiresAt.current = sessionDeadline(current.session.access_token);
+          setAuthentication(expiresAt.current > Date.now());
+        }
+      } catch (e) { if (!disposed) setError((e as Error).message); }
+      finally { if (!disposed) setLoading(false); }
+    };
+    void start();
+    const listener = supabase?.auth.onAuthStateChange((event) => {
+      if (!changingAuth.current && event === 'SIGNED_OUT') setAuthentication(false);
     });
-    return () => { disposed = true; listener.subscription.unsubscribe(); };
-  }, [loadSession]);
+    return () => { disposed = true; listener?.data.subscription.unsubscribe(); };
+  }, [showSnapshot, setAuthentication]);
+
   useEffect(() => {
     const onOnline = () => { setOnline(true); void sync(); };
     const onOffline = () => setOnline(false);
+    const visible = () => { if (document.visibilityState === 'visible' && navigator.onLine) void sync(); };
     window.addEventListener('online', onOnline); window.addEventListener('offline', onOffline);
-    return () => { window.removeEventListener('online', onOnline); window.removeEventListener('offline', onOffline); };
+    document.addEventListener('visibilitychange', visible);
+    // Catch partial outages and missed websocket notifications without waiting for a network event.
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void sync(); }, 30000);
+    return () => { clearInterval(timer); window.removeEventListener('online', onOnline); window.removeEventListener('offline', onOffline); document.removeEventListener('visibilitychange', visible); };
   }, [sync]);
   useEffect(() => {
-    if (!supabase || !profile) return;
+    if (!supabase || !profile || needsAuthentication) return;
     void sync();
-    const channel = supabase.channel('bar-updates').on('postgres_changes', { event: '*', schema: 'public', table: 'sync_events' }, () => {
-      if (!lock.current) void fetchRemote().catch(e => setError(e.message));
-    }).subscribe();
+    const channel = supabase.channel(`bar-updates:${profile.id}`).on('postgres_changes', { event: '*', schema: 'public', table: 'sync_events' }, () => { void sync(); }).subscribe();
     return () => { void supabase!.removeChannel(channel); };
-  }, [profile?.id, sync, fetchRemote]);
+  }, [profile?.id, needsAuthentication, sync]);
+  useEffect(() => {
+    if (!supabase || !profile || typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('comptoir-local-updates'); broadcast.current = channel;
+    channel.onmessage = event => {
+      if (event.data?.owner !== owner.current || lock.current) return;
+      const who = owner.current;
+      void readSnapshot(who).then(snapshot => { if (snapshot) return showSnapshot(snapshot, who); }).catch(() => undefined);
+    };
+    return () => { channel.close(); broadcast.current = null; };
+  }, [profile?.id, showSnapshot]);
   useEffect(() => {
     if (!supabase || !profile) return;
     const who = profile.id;
-    let lastSent = Date.now(); let touching = false;
     const expireIfNeeded = () => {
       const last = Number(sessionStorage.getItem(activityKey(who)) || 0);
-      if (Date.now() - last >= IDLE_TIMEOUT_MS || Date.now() >= expiresAt.current) {
-        void signOut().then(() => setError('Session verrouillée après inactivité. Reconnectez-vous.')); return true;
+      const unlocked = Number(sessionStorage.getItem(unlockKey) || 0);
+      if (Date.now() - last >= IDLE_TIMEOUT_MS || Date.now() - unlocked >= SESSION_LIMIT_MS || !base.current || !hasOfflineAccess(base.current)) {
+        void signOut().then(() => setError('Application verrouillée. Votre mot de passe permet de la rouvrir, même hors connexion.')); return true;
       }
+      if (Date.now() >= expiresAt.current) setAuthentication(false);
       return false;
     };
-    const activity = (event: Event) => {
-      if (!event.isTrusted || expireIfNeeded()) return;
-      sessionStorage.setItem(activityKey(who), String(Date.now()));
-      if (navigator.onLine && !touching && Date.now() - lastSent > 60000) {
-        touching = true; lastSent = Date.now();
-        void supabase!.rpc('touch_secure_session').then(({ error: rpcError, status }) => {
-          touching = false;
-          if (rpcError && status >= 400 && status < 500) void signOut().then(() => setError(safeError(rpcError.message)));
-        });
-      }
-    };
+    const activity = (event: Event) => { if (event.isTrusted && !expireIfNeeded()) sessionStorage.setItem(activityKey(who), String(Date.now())); };
     const timer = window.setInterval(expireIfNeeded, 15000);
-    const visible = () => { if (document.visibilityState === 'visible') expireIfNeeded(); };
-    window.addEventListener('pointerdown', activity); window.addEventListener('keydown', activity); document.addEventListener('visibilitychange', visible);
-    return () => { clearInterval(timer); window.removeEventListener('pointerdown', activity); window.removeEventListener('keydown', activity); document.removeEventListener('visibilitychange', visible); };
-  }, [profile?.id, signOut]);
+    window.addEventListener('pointerdown', activity); window.addEventListener('keydown', activity);
+    return () => { clearInterval(timer); window.removeEventListener('pointerdown', activity); window.removeEventListener('keydown', activity); };
+  }, [profile?.id, signOut, setAuthentication]);
 
-  const execute = async (command: Command): Promise<'saved' | 'queued'> => {
-    if (lock.current) throw new Error('Une opération est en cours. Veuillez patienter.');
-    const current = stateRef.current; if (!current.profile) throw new Error('Connectez-vous pour continuer.');
+  const execute = async (command: Command): Promise<'saved' | 'queued'> => exclusive(async () => {
+    const who = owner.current;
+    // Another tab may have changed the shared queue while this tab was in the background.
+    if (supabase) { const cached = await readSnapshot(who); if (cached) await showSnapshot(cached, who); }
+    const current = stateRef.current;
+    if (!current.profile) throw new Error('Connectez-vous pour continuer.');
     if (!allowed(current.profile, command.type)) throw new Error('Votre rôle ne permet pas cette action.');
-    if (command.type === 'profile.role' && !['admin', 'manager', 'pending'].includes(command.payload.role)) throw new Error('Choisissez un rôle valide.');
-    const next = command.type === 'profile.role' && supabase ? current.data : applyCommand(current.data, command, current.profile);
-    const who = owner.current; lock.current = true; setBusy(true);
+    if (supabase && base.current && !hasOfflineAccess(base.current)) throw new Error('Renouvelez votre accès avec une connexion Internet.');
+    if (supabase && command.type === 'profile.role' && (!navigator.onLine || !authenticated.current)) throw new Error('La modification des droits nécessite une connexion Internet et une session active.');
+    if (supabase && (command.type.startsWith('manager.') || (command.type === 'sheet.create' && command.payload.mode === 'amount')) && current.data.calculationVersion !== 3) throw new Error('Installez la migration « saisie en montants » avant cette opération.');
+    if (!supabase) {
+      const next = applyCommand(current.data, command, current.profile);
+      const snapshot = { data: next, profile: current.profile, profiles: demoProfiles };
+      await saveSnapshot('demo', snapshot); await showSnapshot(snapshot, 'demo'); return 'saved';
+    }
+    const list = await listQueue(who);
+    if (projectPending(base.current!.data, list, current.profile).blocked) throw new Error('Vérifiez d’abord l’opération refusée dans les opérations en attente.');
+    const createdAt = new Date(Math.max(Date.now(), Date.parse(list.at(-1)?.createdAt || '') + 1 || 0)).toISOString();
+    const item: QueuedCommand = { id: uid(), command, createdAt };
+    if (command.type === 'debt.settle' && !base.current!.data.debts.some(d => d.id === command.payload.id)) {
+      const debt = current.data.debts.find(d => d.id === command.payload.id);
+      if (debt) item.debtReference = referenceForDebt(current.data, debt);
+    }
+    if (command.type !== 'profile.role') applyLocalCommand(current.data, item, current.profile);
+    await addQueue(who, item); await showSnapshot(base.current!, who);
+    broadcast.current?.postMessage({ owner: who });
+    if (navigator.onLine && authenticated.current) await synchronize();
+    if (owner.current !== who) throw new Error('L’accès serveur a été refusé. Votre opération reste conservée sur cet appareil.');
+    return (await listQueue(who)).some(q => q.id === item.id) ? 'queued' : 'saved';
+  });
+
+  const signIn = async (email: string, password: string, local = false) => {
+    if (!supabase) return;
+    if (lock.current || changingAuth.current) throw new Error('Une opération est en cours. Veuillez patienter.');
+    changingAuth.current = true;
     try {
-      if (!supabase) {
-        await saveSnapshot('demo', { data: next, profile: current.profile, profiles: [] });
-        stateRef.current = { data: next, profile: current.profile }; setData(next); return 'saved';
+      setAuthentication(false);
+      if (local || !navigator.onLine) { const cached = await unlockOfflineVault(email, password); await activate(cached, false); return; }
+      const { data: login, error: loginError } = await supabase.auth.signInWithPassword({ email, password });
+      if (loginError || !login.user || !login.session) throw new Error('Connexion impossible. Vérifiez vos identifiants ou ouvrez les données locales si Internet est indisponible.');
+      await unlockVault(login.user.id, password);
+      let remote: Snapshot;
+      try { remote = await readRemote(); }
+      catch (e) {
+        if (denied(e)) await clearSnapshot(login.user.id);
+        await lockVault(login.user.id, { preserveSnapshot: true }); throw e;
       }
-      if (Date.now() >= expiresAt.current) { await signOut(); throw new Error('Session expirée. Reconnectez-vous.'); }
-      if (!navigator.onLine && command.type !== 'sheet.create') throw new Error('Cette opération nécessite Internet. Les fiches peuvent être mises en attente hors connexion.');
-      const list = await listQueue(who);
-      if (navigator.onLine && list.length) throw new Error('Synchronisez d’abord les opérations en attente.');
-      if (command.type === 'sheet.create' && list.some(q => q.command.type === 'sheet.create' && q.command.payload.date === command.payload.date && q.command.payload.employeeId === command.payload.employeeId)) throw new Error('Une fiche pour cette serveuse est déjà en attente.');
-      const id = uid(); await addQueue(who, { id, command, createdAt: new Date().toISOString() }); await refreshQueue();
-      if (!navigator.onLine) return 'queued';
-      const { error: rpcError, status } = await supabase.rpc('apply_command', { p_id: id, p_command: command });
-      if (rpcError) {
-        if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
-          await deleteQueue(who, id); await refreshQueue(); throw new Error(safeError(rpcError.message));
-        }
-        setError('La réponse du serveur n’a pas été reçue. L’opération reste en attente, sans risque de double validation.'); return 'queued';
+      const list = await listQueue(login.user.id);
+      let cached: Snapshot | undefined;
+      try { cached = await readSnapshot(login.user.id); } catch { /* A changed password can replace a synced cache, never unsent work. */ }
+      if (list.length && !cached) {
+        // Older versions removed the synced cache on logout while retaining the outbox.
+        // Replay those requests before allowing a locally detected duplicate to be discarded.
+        for (const item of list) if (!item.serverCommand && !item.debtReference) await saveQueuedCommand(login.user.id, { ...item, serverCommand: item.command });
       }
-      await deleteQueue(who, id); await refreshQueue();
-      try { await fetchRemote(); setError(''); } catch { setError('Opération validée. Actualisez les données pour afficher le résultat.'); }
-      return 'saved';
-    } finally { lock.current = false; setBusy(false); }
+      const snapshot = list.length && cached?.profile.role === remote.profile.role ? cached : remote;
+      snapshot.profile = remote.profile; snapshot.profiles = remote.profiles;
+      snapshot.offlineAccess = { email: login.user.email!.toLowerCase(), verifiedAt: Date.now() };
+      await saveSnapshot(login.user.id, snapshot);
+      expiresAt.current = sessionDeadline(login.session.access_token);
+      setOnline(true); await activate(snapshot, true);
+    } finally { changingAuth.current = false; if (authenticated.current) void sync(); }
   };
-  return <Context.Provider value={{ data, profile, profiles, loading, busy, online, demo: !supabase, pending, error, mfa, execute, sync,
-    discard: async id => { const row = (await listQueue(owner.current)).find(q => q.id === id); if (!row?.error) return; await deleteQueue(owner.current, id); await refreshQueue(); setError(''); },
-    signIn: async (email, password) => {
-      signingIn.current = true;
-      try {
-        const { data: login, error: e } = await supabase!.auth.signInWithPassword({ email, password });
-        if (e || !login.user) throw new Error('Connexion impossible. Vérifiez vos identifiants ou patientez avant de réessayer.');
-        try { await unlockVault(login.user.id, password); }
-        catch (error) { await supabase!.auth.signOut({ scope: 'local' }); throw error; }
-        sessionStorage.setItem(activityKey(login.user.id), String(Date.now()));
-        await loadSession(login.user.id);
-      } finally { signingIn.current = false; }
-    },
-    signOut,
-    finishMfa: async () => { setMfa(null); await loadSession(owner.current); },
-  }}>{children}</Context.Provider>;
+
+  const discard = async (id: string) => exclusive(async () => {
+    const who = owner.current; const list = await listQueue(who); const row = list.find(q => q.id === id);
+    if (!row || !base.current) return;
+    const blocked = projectPending(base.current.data, list, base.current.profile).blocked;
+    if (!row.error && (row.serverCommand || blocked?.id !== id)) return;
+    await deleteQueue(who, id); await showSnapshot(base.current, who); setError('');
+    broadcast.current?.postMessage({ owner: who });
+  });
+
+  return <Context.Provider value={{ data, profile, profiles, loading, busy, online, demo: !supabase, pending, error, needsAuthentication, execute, sync, discard, signIn, signOut }}>{children}</Context.Provider>;
 }
 export function useStore() { const store = useContext(Context); if (!store) throw new Error('StoreProvider manquant'); return store; }

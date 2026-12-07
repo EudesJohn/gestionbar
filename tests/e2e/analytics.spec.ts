@@ -16,8 +16,8 @@ test('charts compare periods, support keyboard/touch, and expose the underlying 
   await expect(trend.locator('tbody tr')).toHaveCount(1);
   await page.getByRole('navigation').getByRole('button', { name: 'Rapports', exact: true }).click();
   await expect(page.locator('.visual-card')).toHaveCount(11);
-  await page.getByRole('group', { name: 'Période du rapport' }).getByRole('button', { name: '90 derniers jours' }).click();
-  await page.getByLabel('Regrouper les graphiques').selectOption('month');
+  await page.getByRole('group', { name: 'Période du rapport' }).getByRole('button', { name: '90 derniers jours', exact: true }).click();
+  await page.getByLabel('Regrouper les graphiques', { exact: true }).selectOption('month');
   await page.getByRole('region', { name: 'Évolution des ventes', exact: true }).getByText('Voir les chiffres', { exact: true }).click();
   const rows = page.getByRole('region', { name: 'Évolution des ventes', exact: true }).locator('tbody tr');
   expect(await rows.count()).toBeGreaterThanOrEqual(3); expect(await rows.count()).toBeLessThanOrEqual(4);
@@ -35,9 +35,9 @@ test('charts compare periods, support keyboard/touch, and expose the underlying 
 test('a period without recorded sheets shows empty charts, not invented figures', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('navigation').getByRole('button', { name: 'Rapports', exact: true }).click();
-  await page.getByLabel('Date de fin du rapport').fill('2020-01-01');
+  await page.getByLabel('Date de fin du rapport', { exact: true }).fill('2020-01-01');
   await expect(page.getByRole('region', { name: 'Évolution des ventes', exact: true }).getByText('Aucune donnée à afficher')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Ventes par produit', exact: true }).getByText('Aucune donnée à afficher')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Détail produit historique', exact: true }).getByText('Aucune donnée à afficher')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Ventes par serveuse', exact: true }).getByText('Aucune donnée à afficher')).toBeVisible();
   expect(await page.locator('main').innerText()).not.toMatch(/NaN|Infinity/);
 });

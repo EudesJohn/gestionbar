@@ -15,7 +15,7 @@ function sheet(overrides: Partial<Sheet> = {}): Sheet { return { id: uid(), date
 describe('financial invariants', () => {
   it('gives managers daily operations and rejects obsolete or suspended roles', () => {
     const manager: Profile = { ...admin, role: 'manager' };
-    for (const action of ['sheet.create','sheet.reverse','debt.create','debt.settle','stock.supply','stock.inventory','day.close','employee.create'] as const) {
+    for (const action of ['sheet.create','sheet.reverse','debt.create','debt.settle','manager.deposit','manager.inventory','day.close','employee.create'] as const) {
       expect(allowed(manager, action)).toBe(true);
     }
     for (const role of ['entry', 'pending', 'unknown']) {
@@ -23,6 +23,9 @@ describe('financial invariants', () => {
     }
     expect(allowed(manager, 'employee.salary')).toBe(false);
     expect(allowed(manager, 'profile.role')).toBe(false);
+    expect(allowed(manager, 'stock.supply')).toBe(false);
+    expect(allowed(manager, 'product.create')).toBe(false);
+    expect(allowed(manager, 'manager.entrust')).toBe(false);
   });
   it('calculates 5,000 FCFA shortage server-style and removes stock only once', () => {
     const data = applyCommand(fixture(), { type: 'sheet.create', payload: sheet() }, admin);

@@ -1,3 +1,4 @@
+import { ActionButton } from '../Help';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { BarChart3, ChevronDown, MousePointer2 } from 'lucide-react';
@@ -57,7 +58,7 @@ export function TimeChart({ title, points, series, variant = 'area', emptyText =
     return Math.max(0, Math.min(points.length - 1, variant === 'bars' ? Math.floor(offset * points.length) : Math.round(offset * (points.length - 1))));
   };
   return <>
-    <div className="visual-legend">{series.map(s => <button type="button" key={s.label} aria-pressed={!hidden.includes(s.label)} onClick={() => toggle(s.label)}><i style={{ background: s.color }} className={s.dashed ? 'dashed-dot' : ''} />{s.label}</button>)}</div>
+    <div className="visual-legend">{series.map(s => <ActionButton type="button" key={s.label} aria-pressed={!hidden.includes(s.label)} onClick={() => toggle(s.label)}><i style={{ background: s.color }} className={s.dashed ? 'dashed-dot' : ''} />{s.label}</ActionButton>)}</div>
     <div className="visual-plot" ref={ref}>
       {!hasData || !points.length ? <NoChart text={emptyText} /> : <div tabIndex={0} role="group" aria-label={`${title}. Utilisez les flèches gauche et droite pour consulter les valeurs.`} onKeyDown={keyboard} onBlur={() => setActive(null)} onPointerLeave={e => { if (e.pointerType === 'mouse') setActive(null); }}
         onPointerMove={e => { if (e.pointerType === 'mouse') setActive(pointAt(e.clientX, e.currentTarget.getBoundingClientRect())); }}
@@ -99,9 +100,9 @@ export function DonutChart({ title, slices, emptyText, centerLabel = 'FCFA' }: {
           opacity={!selected || selected === slice.label ? 1 : .4} onPointerEnter={e => { if (e.pointerType === 'mouse') setSelected(slice.label); }} onPointerLeave={e => { if (e.pointerType === 'mouse') setSelected(null); }} onClick={() => setSelected(slice.label)}><title>{slice.label} : {fcfa(slice.value)} ({percentage(slice.value / total * 100)})</title></circle>;
       })}
     </svg><div className="donut-center"><span>{active ? active.label : 'Total'}</span><strong>{money(active?.value ?? total)}</strong><small>{centerLabel}</small></div></div>
-    <div className="donut-key">{slices.map(slice => <button type="button" key={slice.label} aria-pressed={selected === slice.label} onClick={() => setSelected(slice.label)} onFocus={() => setSelected(slice.label)} onBlur={() => setSelected(null)}>
+    <div className="donut-key">{slices.map(slice => <ActionButton type="button" key={slice.label} aria-pressed={selected === slice.label} onClick={() => setSelected(slice.label)} onFocus={() => setSelected(slice.label)} onBlur={() => setSelected(null)}>
       <i style={{ background: slice.color }} /><span>{slice.label}<small>{percentage(slice.value / total * 100)}</small></span><strong>{money(slice.value)} <small>F</small></strong>
-    </button>)}</div>
+    </ActionButton>)}</div>
   </div>;
 }
 
@@ -126,7 +127,7 @@ export function ActivityCalendar({ days }: { days: { date: string; sales: number
     <div className="activity-cells">{Array.from({ length: offset }, (_, i) => <span key={`blank-${i}`} />)}{days.map(day => {
       const level = !day.records ? 0 : day.sales === 0 ? 1 : Math.max(1, Math.ceil(day.sales / max * 4));
       const label = `${dateLabel(day.date)} : ${day.records ? `${fcfa(day.sales)}, ${day.records} fiche(s)` : 'aucune fiche'}`;
-      return <button key={day.date} type="button" className={`activity-cell activity-level-${level}`} aria-label={label} title={label} aria-pressed={selected === day.date} onFocus={() => setSelected(day.date)} onClick={() => setSelected(day.date)} onPointerEnter={e => { if (e.pointerType === 'mouse') setSelected(day.date); }}>{Number(day.date.slice(8))}{(day.date.slice(8) === '01' || day.date === days[0].date) && <small>{dateLabel(day.date, { month: 'short' })}</small>}</button>;
+      return <ActionButton key={day.date} type="button" className={`activity-cell activity-level-${level}`} aria-label={label} title={label} aria-pressed={selected === day.date} onFocus={() => setSelected(day.date)} onClick={() => setSelected(day.date)} onPointerEnter={e => { if (e.pointerType === 'mouse') setSelected(day.date); }}>{Number(day.date.slice(8))}{(day.date.slice(8) === '01' || day.date === days[0].date) && <small>{dateLabel(day.date, { month: 'short' })}</small>}</ActionButton>;
     })}</div>
     <div className="activity-scale"><span>Aucune fiche</span>{[0, 1, 2, 3, 4].map(n => <i key={n} className={`activity-level-${n}`} />)}<span>Ventes élevées</span></div>
     <div className="activity-readout" aria-live="polite">{active ? <><strong>{dateLabel(active.date, { weekday: 'long', day: 'numeric', month: 'long' })}</strong><span>{active.records ? `${fcfa(active.sales)} · ${active.records} fiche(s)` : 'Aucune fiche enregistrée'}</span></> : <span>Sélectionnez un jour pour consulter son activité.</span>}</div>

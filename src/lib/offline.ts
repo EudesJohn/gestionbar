@@ -1,0 +1,56 @@
+import { applyCommand } from './domain';
+import type { Command, Data, Debt, DebtReference, Profile, QueuedCommand } from '../types';
+
+export const commandLabels: Record<Command['type'], string> = {
+  'employee.create': 'Ajout de personnel', 'employee.depart': 'Fin de contrat', 'employee.salary': 'Salaire de base',
+  'product.create': 'Ajout de produit', 'stock.supply': 'Approvisionnement', 'stock.inventory': 'Inventaire de la réserve',
+  'sheet.create': 'Fiche journalière', 'sheet.reverse': 'Correction de fiche', 'debt.create': 'Dette ou avance',
+  'debt.settle': 'Remboursement', 'payroll.pay': 'Paiement de salaire', 'day.close': 'Clôture de journée',
+  'settings.update': 'Paramètres du bar', 'profile.role': 'Droits d’accès', 'manager.entrust': 'Marchandise confiée',
+  'manager.deposit': 'Dépôt au promoteur', 'manager.inventory': 'Inventaire du comptoir', 'manager.reverse': 'Correction du compte',
+  'product.update':'Modification de produit','inventory.record':'Comptage physique',
+  'punishment.propose':'Proposition de punition','punishment.validate':'Validation de punition','punishment.cancel':'Annulation de punition',
+  'employee.pay-delay':'Délai de paiement','absence.create':'Absence non rémunérée','payroll.open':'Ouverture de période',
+  'payroll.close':'Validation de paie','payroll.payment':'Versement de salaire','payroll.correct':'Correction de bulletin',
+  'stock.receipt.reverse':'Annulation de livraison','inventory.reverse':'Annulation de comptage',
+};
+
+const normalizedNote = (note: string) => note.trim().replace(/\s*·\s*$/u, '').replace(/\s+/gu, ' ');
+function matchingDebts(data: Data, reference: Omit<DebtReference, 'index'>) {
+  if(reference.punishmentId){const id=data.punishments?.find(p=>p.id===reference.punishmentId)?.debtId;return data.debts.filter(d=>d.id===id);}
+  return data.debts.filter(d => d.sheetId === reference.sheetId && d.kind === reference.kind && d.amount === reference.amount && normalizedNote(d.note) === reference.note)
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function referenceForDebt(data: Data, debt: Debt): DebtReference | undefined {
+  if (!debt.sheetId) {const punishment=data.punishments?.find(p=>p.debtId===debt.id);return punishment?{sheetId:'',punishmentId:punishment.id,kind:debt.kind,amount:debt.amount,note:normalizedNote(debt.note),index:0}:undefined;}
+  const reference = { sheetId: debt.sheetId, kind: debt.kind, amount: debt.amount, note: normalizedNote(debt.note) };
+  return { ...reference, index: matchingDebts(data, reference).findIndex(d => d.id === debt.id) };
+}
+
+export function resolveCommand(item: QueuedCommand, data: Data): Command {
+  if (item.serverCommand) return item.serverCommand;
+  if (item.command.type !== 'debt.settle' || !item.debtReference) return item.command;
+  const debt = matchingDebts(data, item.debtReference)[item.debtReference.index];
+  if (!debt) throw new Error('La dette liée à cette fiche n’est pas disponible. Vérifiez les opérations précédentes.');
+  return { ...item.command, payload: { ...item.command.payload, id: debt.id } };
+}
+
+export function applyLocalCommand(data: Data, item: QueuedCommand, profile: Profile): Data {
+  if (item.command.type === 'profile.role') return data;
+  let sequence = 0;
+  // Stable IDs let later offline operations refer to newly created debts after a reload.
+  const command = item.command.type === 'debt.settle' && item.debtReference
+    ? resolveCommand({ ...item, serverCommand: undefined }, data) : item.command;
+  return applyCommand(data, command, profile, { uid: () => `local:${item.id}:${sequence++}`, now: item.createdAt });
+}
+
+export function projectPending(data: Data, items: QueuedCommand[], profile: Profile): { data: Data; blocked?: { id: string; error: string } } {
+  let projected: Data = { ...data, pendingOperations: items.length };
+  for (const item of items) {
+    if (item.error) return { data: projected, blocked: { id: item.id, error: item.error } };
+    try { projected = applyLocalCommand(projected, item, profile); }
+    catch (error) { return { data: projected, blocked: { id: item.id, error: error instanceof Error ? error.message : 'Opération à vérifier.' } }; }
+  }
+  return { data: projected };
+}

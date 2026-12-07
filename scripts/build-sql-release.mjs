@@ -1,0 +1,161 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = new URL('../', import.meta.url);
+export const releasePath = new URL('supabase/livraison_complete.sql', root);
+const table = name => `to_regclass('public.${name}') is not null`;
+const routine = signature => `to_regprocedure('public.${signature}') is not null`;
+const column = (name, field) => `exists(select 1 from pg_attribute where attrelid=to_regclass('public.${name}') and attname='${field}' and not attisdropped)`;
+
+const stages = [
+  {
+    file: '202611170006_amounts_and_manager_account.sql',
+    installed: [
+      ...['manager_ledger', 'manager_inventories'].map(table),
+      ...['manager_balances(uuid)', 'apply_command_legacy_v2(uuid,jsonb)', 'get_snapshot_legacy_v2()'].map(routine),
+      column('products', 'stock_unit'),
+      ...['entry_mode', 'merchandise_value', 'imported_value', 'manager_id', 'client_credits'].map(name => column('daily_sheets', name)),
+    ],
+  },
+  // This migration only replaces two functions and is safe to execute again.
+  { file: '202611170007_disable_mfa_temporarily.sql' },
+  {
+    file: '202612070008_products_bottles_inventory.sql',
+    installed: [
+      ...['legacy_product_units', 'legacy_movement_units', 'stock_receipts', 'inventory_sessions', 'inventory_lines', 'inventory_baselines'].map(table),
+      ...['bottles(bigint,bigint,integer)', 'stock_parts(bigint,integer)', 'inventory_sold(bigint,bigint,bigint)', 'stock_value(bigint,bigint)', 'prepare_command(uuid,jsonb)', 'finish_command(uuid,jsonb)', 'apply_command_v3(uuid,jsonb)', 'get_snapshot_v3()'].map(routine),
+      column('products', 'family'), column('products', 'case_price'), column('stock_movements', 'recorded_at'),
+      ...['cases_sold', 'case_price', 'sale_amount'].map(name => column('sale_lines', name)),
+    ],
+  },
+  {
+    file: '202612070009_sales_statistics.sql',
+    installed: [table('product_sales_daily'), routine('product_gain(bigint,bigint,bigint)'), routine('sales_statistics(date,date,text)')],
+  },
+  {
+    file: '202612070010_punishments.sql',
+    installed: [table('punishments'), ...['guard_punishment()', 'apply_command_stock_v4(uuid,jsonb)', 'get_snapshot_stock_v4()'].map(routine)],
+  },
+  {
+    file: '202612070011_pay_periods_and_payslips.sql',
+    installed: [
+      ...['unpaid_absences', 'pay_periods', 'pay_reservations', 'debt_recoveries', 'pay_adjustments', 'pay_adjustment_allocations', 'salary_payments', 'payslips', 'pay_corrections', 'payslip_numbers'].map(table),
+      ...['next_pay_month(uuid,text)', 'period_salary(bigint,date,date,boolean,integer)', 'payroll_net(bigint,bigint,bigint,integer,bigint)', 'pay_period_json(uuid)', 'effective_pay_net(uuid)', 'make_payslip(uuid,text)', 'settle_pay_reservations(uuid)', 'guard_pay_period()', 'apply_command_punishments_v4(uuid,jsonb)', 'get_snapshot_punishments_v4()'].map(routine),
+      column('bar_settings', 'payment_delay_days'), column('employees', 'payment_delay_days'),
+    ],
+  },
+  {
+    file: '202612070012_stock_corrections.sql',
+    installed: [table('stock_reversals'), table('inventory_sales_daily'), ...['inventory_statistics(date,date,text)', 'apply_command_payroll_v4(uuid,jsonb)', 'get_snapshot_payroll_v4()'].map(routine)],
+  },
+];
+
+function migrationBody(sql, name) {
+  const start = /^begin;[ \t]*(?:\r?\n|$)/im.exec(sql);
+  const end = /\bcommit;\s*$/i.exec(sql);
+  if (!start || !end || start.index >= end.index) throw new Error(`Transaction introuvable : ${name}`);
+  return (sql.slice(0, start.index) + sql.slice(start.index + start[0].length, end.index)).trim();
+}
+
+export async function buildSqlRelease() {
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 012.
+-- Fichier genere par : npm run build:sql
+-- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
+-- A executer integralement dans Supabase SQL Editor, avec le role postgres.
+-- Prerequis : les migrations 001 a 005 du projet sont deja installees.
+-- Les etapes deja reconnues sont conservees ; un etat partiel provoque un refus.
+-- Toutes les etapes manquantes sont appliquees dans UNE transaction.
+-- Aucun compte, mot de passe ou jeu de demonstration n'est ajoute.
+-- La migration 007 conserve le reglage actuel du projet : MFA non obligatoire.
+-- Avant execution : synchroniser les anciennes sessions et les fermer.
+
+begin;
+set local lock_timeout = '15s';
+select pg_advisory_xact_lock(763412001);
+
+do $prerequis$
+declare missing text;
+begin
+  select string_agg(name, ', ') into missing
+  from unnest(array['profiles','bar_settings','employees','products','daily_sheets','sale_lines','stock_movements','debts','settlements','payrolls','payroll_allocations','day_closures','audit_log','command_receipts','sync_events','security_sessions']) as expected(name)
+  where to_regclass('public.' || name) is null;
+  if missing is not null
+     or to_regprocedure('public.authorize_admin_credentials_change(text)') is null
+     or to_regprocedure('public.require_secure_session(boolean)') is null
+     or to_regprocedure('public.guard_validated_sheet()') is null
+     or to_regprocedure('public.apply_command(uuid,jsonb)') is null
+     or to_regprocedure('public.get_snapshot()') is null then
+    raise exception 'Base incompatible : installer les migrations 001 a 005 du projet avant cette livraison. Objets absents : %.', coalesce(missing, 'fonctions des migrations de base');
+  end if;
+end $prerequis$;`];
+
+  for (const stage of stages) {
+    const number = stage.file.slice(8, 12);
+    const delimiter = `$migration_${number}$`;
+    const body = migrationBody(await readFile(new URL(`supabase/migrations/${stage.file}`, root), 'utf8'), stage.file);
+    if (body.includes(delimiter)) throw new Error(`Delimiteur deja utilise : ${stage.file}`);
+    const execute = `execute ${delimiter}\n${body}\n${delimiter};`;
+    const checks = stage.installed?.join(',\n    ');
+    sections.push(`-- ${stage.file}\ndo $etape_${number}$${checks ? `
+declare installed boolean[] := array[
+    ${checks}
+  ];` : ''}
+begin
+${checks ? `  if (select bool_and(value) from unnest(installed) as checks(value)) then
+    raise notice '${stage.file} : deja installee, donnees conservees.';
+  elsif exists(select 1 from unnest(installed) as checks(value) where value) then
+    raise exception 'Etat incomplet pour ${stage.file}. Transaction annulee : verifier le schema avant de reprendre.';
+  else
+    ${execute}
+    raise notice '${stage.file} : installee.';
+  end if;` : `  ${execute}
+  raise notice '${stage.file} : reglage du projet applique.';`}
+end $etape_${number}$;`);
+  }
+
+  sections.push(`-- Controles de permissions avant validation definitive.
+do $verification$
+declare target text;
+begin
+  foreach target in array array['manager_ledger','manager_inventories','legacy_product_units','legacy_movement_units','stock_receipts','inventory_sessions','inventory_lines','inventory_baselines','punishments','unpaid_absences','pay_periods','pay_reservations','debt_recoveries','pay_adjustments','pay_adjustment_allocations','salary_payments','payslips','pay_corrections','stock_reversals'] loop
+    if not coalesce((select relrowsecurity from pg_class where oid=to_regclass('public.' || target)), false)
+       or has_table_privilege('anon', to_regclass('public.' || target), 'INSERT,UPDATE,DELETE,TRUNCATE')
+       or has_table_privilege('authenticated', to_regclass('public.' || target), 'INSERT,UPDATE,DELETE,TRUNCATE') then
+      raise exception 'Protection RLS ou permissions invalides pour %. Livraison annulee.', target;
+    end if;
+  end loop;
+  if exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and (p.proname like 'apply_command_%' or p.proname like 'get_snapshot_%'
+      or p.proname in ('prepare_command','finish_command','make_payslip','settle_pay_reservations','pay_period_json','effective_pay_net','next_pay_month'))
+      and (has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('authenticated',p.oid,'EXECUTE'))
+  ) then
+    raise exception 'Une fonction interne est accessible directement. Livraison annulee.';
+  end if;
+end $verification$;
+
+notify pgrst, 'reload schema';
+commit;
+
+-- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
+select
+  'Livraison SQL 006 a 012 terminee' as resultat,
+  public.bottles(10, 2, 24) = 242 as conversion_242_ok,
+  public.stock_parts(242, 24) = '{"cases":10,"bottles":2}'::jsonb as decomposition_casiers_ok,
+  public.bottles(0, 7, 24) = 7 as bouteilles_seules_ok,
+  public.inventory_sold(240, 48, 200) = 88 as inventaire_88_ok,
+  public.stock_value(100, 1000) = 100000 as voddy_100000_ok,
+  public.product_gain(120, 600, 800) = 24000 as gain_24000_ok,
+  date '2026-01-31' + 5 = date '2026-02-05' as echeance_5_fevrier_ok,
+  public.period_salary(30000, date '2026-01-01', date '2026-01-31', true, 0) = 30000 as mois_complet_ok,
+  (public.payroll_net(30000, 0, 7000, 50, 0)->>'net')::bigint = 23000 as net_23000_ok;
+`);
+  return sections.join('\n\n');
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const sql = await buildSqlRelease();
+  await writeFile(releasePath, sql, 'utf8');
+  console.log(`SQL complet genere : ${fileURLToPath(releasePath)} (${Buffer.byteLength(sql)} octets)`);
+}

@@ -1,9 +1,9 @@
 import type { Data, Employee, Product, Sheet } from '../types';
 import { shiftDate, today, uid } from './format';
-import { shortageValue } from './domain';
+import { applyCommand,shortageValue } from './domain';
 
 export function emptyData(): Data {
-  return { calculationVersion: 2, employees: [], products: [], sheets: [], debts: [], settlements: [], movements: [], payrolls: [], audit: [], closures: [], settings: { barName: 'Le Comptoir', location: 'Pobè, Bénin', shortageAlert: 5000, debtLimit: 50000, advanceLimit: 15000, deductionCap: 50, closingTime: '23:00', creditAllowed: true } };
+  return { calculationVersion: 3, employees: [], products: [], sheets: [], debts: [], settlements: [], movements: [], payrolls: [], audit: [], closures: [], managerLedger: [], managerInventories: [], settings: { barName: 'Le Comptoir', location: 'Pobè, Bénin', shortageAlert: 5000, debtLimit: 50000, advanceLimit: 15000, deductionCap: 50, closingTime: '23:00', creditAllowed: true } };
 }
 export function createDemoData(): Data {
   const data = emptyData(); const date = today();
@@ -43,10 +43,48 @@ export function createDemoData(): Data {
   data.debts.push({ id: settledId, employeeId: data.employees[0].id, date: shiftDate(date, -2), kind: 'credit', amount: 5000, balance: 0, note: 'M. Pascal — crédit régularisé' });
   data.settlements.push({ id: uid(), debtId: settledId, amount: 5000, date, method: 'momo', note: 'Règlement du client' });
   data.movements = data.products.map(p => ({ id: uid(), date: shiftDate(date, -14), productId: p.id, quantity: p.stock, type: 'supply', note: 'Stock de démonstration' }));
+  data.managerLedger.push({ id: uid(), managerId: 'demo-manager', date: shiftDate(date,-14), kind: 'entrust', merchandiseDelta: 10000000, cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: 'Valeur confiée de démonstration' });
+  for (const s of data.sheets) {
+    const value = s.lines.reduce((sum,l)=>sum+l.received*l.price,0);
+    const imported = s.lines.filter(l=>data.products.find(p=>p.id===l.productId)?.category==='Importée').reduce((sum,l)=>sum+l.sold*l.price,0);
+    s.mode='products';s.importedValue=imported;s.managerId='demo-manager';s.shortageBasis='sold';
+    s.clientCredits=s.credit?[{client:s.client,contact:'',amount:s.credit}]:[];
+    for(const l of s.lines)Object.assign(l,{amount:l.sold*l.price,casesSold:0});
+    data.managerLedger.push({id:uid(),managerId:'demo-manager',date:s.date,kind:'sales',merchandiseDelta:-value,cashDelta:s.cash,momoDelta:s.momo,employeeDebt:s.shortage+s.credit,note:'Fiche de démonstration',sheetId:s.id});
+  }
   data.audit = [
     { id: uid(), date: `${date}T18:15:00Z`, actor: 'Robert Adé', action: 'sheet.create', detail: 'Chantal Hounkpe · fiche journalière validée' },
     { id: uid(), date: `${date}T17:35:00Z`, actor: 'Robert Adé', action: 'debt.settle', detail: 'Aminata Bello · 5 000 FCFA remboursés' },
     { id: uid(), date: `${date}T16:20:00Z`, actor: 'Robert Adé', action: 'stock.supply', detail: 'Beaufort · réception de 4 casiers' },
   ];
+  let modern=upgradeDemoData(data);
+  modern.products.find(p=>p.name==='Voddy')!.price=1000;
+  modern.products.find(p=>p.name==='Voddy')!.stock=100;
+  modern.settings.paymentDelayDays=5;
+  // Physical movements reconcile the demo sales and the stock shown today.
+  modern.movements=[];modern.inventoryBaselines=[];
+  for(const p of modern.products){const sold=modern.sheets.flatMap(s=>s.lines).filter(l=>l.productId===p.id).reduce((s,l)=>s+l.sold,0);const at=`${shiftDate(date,-15)}T00:00:00.000Z`;modern.inventoryBaselines.push({productId:p.id,quantity:p.stock+sold,at});modern.movements.push({id:uid(),date:shiftDate(date,-15),productId:p.id,quantity:p.stock+sold,type:'supply',note:'Stock initial de démonstration',recordedAt:at});}
+  for(const s of modern.sheets)for(const l of s.lines)modern.movements.push({id:uid(),date:s.date,productId:l.productId,quantity:-l.sold,type:'issue',note:'Vente de démonstration',sheetId:s.id,recordedAt:s.createdAt});
+  const admin={id:'demo-admin',name:'Eudes Johnson',role:'admin' as const};const employee=modern.employees[2];
+  const monthAgo=(n:number)=>{const d=new Date(`${date.slice(0,7)}-01T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()-n);return d.toISOString().slice(0,7);};
+  for(const n of [3,2,1]){const month=monthAgo(n),periodId=uid();
+    if(n===2){const fine=uid();modern=applyCommand(modern,{type:'punishment.propose',payload:{id:fine,employeeId:employee.id,date:`${month}-10`,month,kind:'fine',amount:2000,reason:'Retards répétés au service'}},admin);modern=applyCommand(modern,{type:'punishment.validate',payload:{id:fine}},admin);modern=applyCommand(modern,{type:'debt.create',payload:{id:uid(),employeeId:employee.id,date:`${month}-12`,kind:'shortage',amount:5000,balance:5000,note:'Écart de caisse constaté et signé'}},admin);}
+    modern=applyCommand(modern,{type:'payroll.open',payload:{id:periodId,employeeId:employee.id,month}},admin);modern=applyCommand(modern,{type:'payroll.close',payload:{id:periodId,bonus:0}},admin);
+    const period=modern.payPeriods!.find(p=>p.id===periodId)!;
+    if(n>1)modern=applyCommand(modern,{type:'payroll.payment',payload:{id:uid(),periodId,amount:period.net,date:period.scheduledOn,method:'cash'}},admin);
+  }
+  const warning=uid();modern=applyCommand(modern,{type:'punishment.propose',payload:{id:warning,employeeId:modern.employees[1].id,date,month:date.slice(0,7),kind:'warning',amount:0,reason:'Rappel des horaires de prise de service'}},admin);
+  return modern;
+}
+export function upgradeDemoData(source:Data):Data {
+  if(source.featureVersion===4)return source;
+  const data=structuredClone(source);data.featureVersion=4;data.settings.paymentDelayDays??=5;
+  data.stockReceipts??=[];data.inventories??=[];data.inventoryBaselines??=[];data.punishments??=[];data.absences??=[];data.payPeriods??=[];data.salaryPayments??=[];data.payCorrections??=[];data.payAdjustments??=[];data.payslips??=[];
+  for(const p of data.products){const packed=/beaufort|heineken|desperado|savana|budweiser|légende|blond/i.test(p.name);const factor=p.stockUnit==='case'?(p.pack>1?p.pack:packed?24:1):1;
+    p.family=packed?'sobebra':'other';p.casePrice=packed?(p.stockUnit==='case'?p.price:p.price*(p.pack>1?p.pack:24)):undefined;
+    p.stock*=factor;p.threshold*=factor;p.cost=Math.round(p.cost/factor);p.price=Math.max(1,Math.round(p.price/factor));p.pack=packed?(p.pack>1?p.pack:24):1;p.stockUnit='bottle';
+    data.inventoryBaselines.push({productId:p.id,quantity:p.stock,at:new Date().toISOString()});
+  }
+  // Retain every historical sheet. Amount-only history is never assigned invented quantities.
   return data;
 }

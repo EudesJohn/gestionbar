@@ -3,7 +3,8 @@
   "buildCommand": "npm run build",
   "installCommand": "npm ci",
   "outputDirectory": "dist",
-  "rewrites": [{ "source": "/((?!api/|assets/|sw.js|auth-upgrade.js|workbox-|manifest.webmanifest|icon.svg).*)", "destination": "/index.html" }],
+  "crons": [{ "path": "/api/keep-alive", "schedule": "0 6 * * *" }],
+  "rewrites": [{ "source": "/((?!api/|assets/|guide-administrateur\\.(html|pdf)|guide-v4\\.(html|pdf)|manuel-utilisation\\.(html|pdf)|sw.js|auth-upgrade.js|workbox-|manifest.webmanifest|icon.svg).*)", "destination": "/index.html" }],
   "headers": [{ "source": "/(.*)", "headers": [
     { "key": "X-Content-Type-Options", "value": "nosniff" },
     { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },

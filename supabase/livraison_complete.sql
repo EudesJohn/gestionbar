@@ -1,0 +1,1287 @@
+-- COMPTOIR : livraison SQL complete, migrations 006 a 012.
+-- Fichier genere par : npm run build:sql
+-- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
+-- A executer integralement dans Supabase SQL Editor, avec le role postgres.
+-- Prerequis : les migrations 001 a 005 du projet sont deja installees.
+-- Les etapes deja reconnues sont conservees ; un etat partiel provoque un refus.
+-- Toutes les etapes manquantes sont appliquees dans UNE transaction.
+-- Aucun compte, mot de passe ou jeu de demonstration n'est ajoute.
+-- La migration 007 conserve le reglage actuel du projet : MFA non obligatoire.
+-- Avant execution : synchroniser les anciennes sessions et les fermer.
+
+begin;
+set local lock_timeout = '15s';
+select pg_advisory_xact_lock(763412001);
+
+do $prerequis$
+declare missing text;
+begin
+  select string_agg(name, ', ') into missing
+  from unnest(array['profiles','bar_settings','employees','products','daily_sheets','sale_lines','stock_movements','debts','settlements','payrolls','payroll_allocations','day_closures','audit_log','command_receipts','sync_events','security_sessions']) as expected(name)
+  where to_regclass('public.' || name) is null;
+  if missing is not null
+     or to_regprocedure('public.authorize_admin_credentials_change(text)') is null
+     or to_regprocedure('public.require_secure_session(boolean)') is null
+     or to_regprocedure('public.guard_validated_sheet()') is null
+     or to_regprocedure('public.apply_command(uuid,jsonb)') is null
+     or to_regprocedure('public.get_snapshot()') is null then
+    raise exception 'Base incompatible : installer les migrations 001 a 005 du projet avant cette livraison. Objets absents : %.', coalesce(missing, 'fonctions des migrations de base');
+  end if;
+end $prerequis$;
+
+-- 202611170006_amounts_and_manager_account.sql
+do $etape_0006$
+declare installed boolean[] := array[
+    to_regclass('public.manager_ledger') is not null,
+    to_regclass('public.manager_inventories') is not null,
+    to_regprocedure('public.manager_balances(uuid)') is not null,
+    to_regprocedure('public.apply_command_legacy_v2(uuid,jsonb)') is not null,
+    to_regprocedure('public.get_snapshot_legacy_v2()') is not null,
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.products') and attname='stock_unit' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.daily_sheets') and attname='entry_mode' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.daily_sheets') and attname='merchandise_value' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.daily_sheets') and attname='imported_value' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.daily_sheets') and attname='manager_id' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.daily_sheets') and attname='client_credits' and not attisdropped)
+  ];
+begin
+  if (select bool_and(value) from unnest(installed) as checks(value)) then
+    raise notice '202611170006_amounts_and_manager_account.sql : deja installee, donnees conservees.';
+  elsif exists(select 1 from unnest(installed) as checks(value) where value) then
+    raise exception 'Etat incomplet pour 202611170006_amounts_and_manager_account.sql. Transaction annulee : verifier le schema avant de reprendre.';
+  else
+    execute $migration_0006$
+-- Amount-only daily entry and manager custody. Apply after 001..005; no historical rewrite.
+select pg_advisory_xact_lock(763412001);
+
+alter table public.products add column stock_unit text not null default 'bottle' check(stock_unit in ('case','bottle'));
+alter table public.daily_sheets add column entry_mode text not null default 'products' check(entry_mode in ('products','amount'));
+alter table public.daily_sheets add column merchandise_value bigint check(merchandise_value between 1 and 1000000000);
+alter table public.daily_sheets add column imported_value bigint check(imported_value between 0 and merchandise_value);
+alter table public.daily_sheets add column manager_id uuid references public.profiles(id) on delete restrict;
+alter table public.daily_sheets add column client_credits jsonb not null default '[]'::jsonb check(jsonb_typeof(client_credits)='array');
+alter table public.daily_sheets add constraint amount_sheet_required check(entry_mode<>'amount' or (merchandise_value is not null and manager_id is not null and deposit=0));
+alter table public.daily_sheets drop constraint daily_sheets_shortage_basis_check;
+alter table public.daily_sheets add constraint daily_sheets_shortage_basis_check check(shortage_basis in ('sold','received','amount'));
+create index sheets_manager_date_idx on public.daily_sheets(manager_id,date);
+
+create table public.manager_ledger (
+  id uuid primary key default gen_random_uuid(), manager_id uuid not null references public.profiles(id) on delete restrict,
+  date date not null, kind text not null check(kind in ('entrust','sales','deposit','repayment','reversal')),
+  merchandise_delta bigint not null, cash_delta bigint not null, momo_delta bigint not null, employee_debt bigint not null default 0,
+  note text not null, sheet_id uuid references public.daily_sheets(id) on delete restrict,
+  reversal_of uuid unique references public.manager_ledger(id) on delete restrict,
+  lines jsonb not null default '[]'::jsonb check(jsonb_typeof(lines)='array'),
+  created_by uuid not null references public.profiles(id) on delete restrict, created_at timestamptz not null default now()
+);
+create unique index manager_sheet_sale_unique on public.manager_ledger(sheet_id) where kind='sales';
+create index manager_ledger_account_date_idx on public.manager_ledger(manager_id,date,created_at);
+create index manager_ledger_creator_idx on public.manager_ledger(created_by);
+create table public.manager_inventories (
+  id uuid primary key default gen_random_uuid(), manager_id uuid not null references public.profiles(id) on delete restrict,
+  date date not null, expected bigint not null check(expected>=0), actual bigint not null check(actual>=0),
+  gap bigint not null check(gap=actual-expected), note text not null, created_by uuid not null references public.profiles(id) on delete restrict,
+  created_at timestamptz not null default now()
+);
+create index manager_inventories_manager_idx on public.manager_inventories(manager_id,date);
+create index manager_inventories_creator_idx on public.manager_inventories(created_by);
+alter table public.manager_ledger enable row level security;
+alter table public.manager_inventories enable row level security;
+revoke all on public.manager_ledger,public.manager_inventories from anon,authenticated;
+create trigger audit_change after insert on public.manager_ledger for each row execute function public.capture_audit();
+create trigger audit_change after insert on public.manager_inventories for each row execute function public.capture_audit();
+create trigger immutable_entry before update or delete on public.manager_ledger for each row execute function public.forbid_mutation();
+create trigger immutable_entry before update or delete on public.manager_inventories for each row execute function public.forbid_mutation();
+
+create function public.manager_balances(p_manager uuid) returns table(merchandise bigint,cash bigint,momo bigint)
+language sql stable security definer set search_path=public,pg_temp as $$
+ select coalesce(sum(merchandise_delta),0)::bigint,coalesce(sum(cash_delta),0)::bigint,coalesce(sum(momo_delta),0)::bigint
+ from public.manager_ledger where manager_id=p_manager
+$$;
+revoke all on function public.manager_balances(uuid) from public,anon,authenticated;
+
+alter function public.apply_command(uuid,jsonb) rename to apply_command_legacy_v2;
+revoke all on function public.apply_command_legacy_v2(uuid,jsonb) from public,anon,authenticated;
+create function public.apply_command(p_id uuid,p_command jsonb) returns jsonb
+language plpgsql security definer set search_path=public,pg_temp as $$
+<<amount_command>>
+declare
+ actor public.profiles%rowtype; settings public.bar_settings%rowtype; previous public.command_receipts%rowtype;
+ action text:=p_command->>'type'; p jsonb:=p_command->'payload'; mid uuid; target uuid; day date; note text;
+ product public.products%rowtype; emp public.employees%rowtype; sheet public.daily_sheets%rowtype; debt public.debts%rowtype; entry public.manager_ledger%rowtype;
+ balance record; line jsonb; clients jsonb:='[]'; lines jsonb:='[]'; client_total bigint:=0; client_note text:='';
+  taken bigint; cash_value bigint; momo_value bigint; expense_value bigint; missing bigint; imported bigint; quantity bigint; stock_quantity bigint; price_value bigint; entrusted_total bigint:=0; paid bigint;
+begin
+ perform pg_advisory_xact_lock(763412001);
+ perform public.require_secure_session(true);
+ select * into strict actor from public.profiles where id=auth.uid();
+ if p_id is null or jsonb_typeof(p) is distinct from 'object' or pg_column_size(p_command)>65536 then raise exception 'Commande invalide ou trop volumineuse.'; end if;
+ select * into previous from public.command_receipts where id=p_id;
+ if found then
+   if previous.user_id<>actor.id or previous.command<>p_command then raise exception 'Identifiant de commande déjà utilisé.'; end if;
+   return jsonb_build_object('ok',true,'replayed',true);
+ end if;
+ if action in ('product.create','stock.supply','stock.inventory','manager.entrust','manager.reverse') and actor.role<>'admin' then raise exception 'Action réservée à l’administrateur.'; end if;
+ select * into strict settings from public.bar_settings where id=1;
+ perform set_config('comptoir.action',action,true);
+ note:=trim(coalesce(p->>'note',''));
+
+ if action='sheet.create' then
+   if p->>'mode' is distinct from 'amount' then raise exception 'Cette fiche provient d’une ancienne version. Ressaisissez les montants avec la nouvelle fiche.'; end if;
+   target:=(p->>'id')::uuid; day:=public.valid_date(p->>'date');
+   mid:=case when actor.role='manager' then actor.id else (p->>'managerId')::uuid end;
+   if not exists(select 1 from public.profiles where id=mid and role='manager') then raise exception 'Sélectionnez un compte gérant actif.'; end if;
+   select * into emp from public.employees where id=(p->>'employeeId')::uuid;
+   if not found or emp.status<>'active' or emp.hired_on>day then raise exception 'Serveuse non active à cette date.'; end if;
+    if exists(select 1 from public.day_closures where date=day) then raise exception 'Journée déjà clôturée.'; end if;
+    if exists(select 1 from public.daily_sheets where employee_id=emp.id and date=day and status='validated') then raise exception 'Une fiche existe déjà pour cette serveuse et cette date.'; end if;
+   taken:=public.nat(p,'merchandiseValue'); cash_value:=public.nat(p,'cash'); momo_value:=public.nat(p,'momo'); expense_value:=public.nat(p,'expense');
+   if taken=0 then raise exception 'Indiquez le montant de marchandise prise.'; end if;
+   if coalesce(p->>'importedValue','')<>'' then imported:=public.nat(p,'importedValue'); if imported>taken then raise exception 'La part importée dépasse la marchandise prise.'; end if; end if;
+   if public.nat(p,'deposit')<>0 then raise exception 'Les dépôts sont enregistrés dans le compte du gérant.'; end if;
+   if jsonb_typeof(p->'clientCredits') is distinct from 'array' or jsonb_array_length(p->'clientCredits')>20 then raise exception 'Liste des clients à crédit invalide.'; end if;
+    for line in select j.value from jsonb_array_elements(p->'clientCredits') as j(value) loop
+     paid:=public.nat(line,'amount');
+     if paid=0 or length(trim(coalesce(line->>'client','')))<2 or length(line->>'client')>150 or length(coalesce(line->>'contact',''))>80 then raise exception 'Identifiez chaque client et son montant dû.'; end if;
+     client_total:=client_total+paid;
+     if client_total>1000000000 then raise exception 'Le total des crédits est trop élevé.'; end if;
+     clients:=clients||jsonb_build_array(jsonb_build_object('client',trim(line->>'client'),'contact',trim(coalesce(line->>'contact','')),'amount',paid));
+     client_note:=concat_ws(' ; ',nullif(client_note,''),trim(line->>'client')||' · '||coalesce(line->>'contact',''));
+   end loop;
+   missing:=taken-cash_value-momo_value-expense_value-client_total;
+    if missing<0 then raise exception 'Le total remis et justifié dépasse la marchandise prise.'; end if;
+    if expense_value>0 and length(trim(coalesce(p->>'expenseNote','')))<3 then raise exception 'Justifiez les dépenses.'; end if;
+   if client_total>0 then
+     if not settings.credit_allowed then raise exception 'Les ventes à crédit sont désactivées.'; end if;
+     perform public.check_debt_limit(emp.id,client_total,'credit');
+   end if;
+   select * into balance from public.manager_balances(mid);
+   if balance.merchandise<taken then raise exception 'Le montant dépasse la marchandise encore disponible au comptoir.'; end if;
+   insert into public.daily_sheets(id,date,employee_id,cash,momo,expense,expense_note,deposit,credit,client,note,shortage,created_by,shortage_basis,entry_mode,merchandise_value,imported_value,manager_id,client_credits)
+   values(target,day,emp.id,cash_value,momo_value,expense_value,trim(coalesce(p->>'expenseNote','')),0,client_total,client_note,note,missing,actor.id,'amount','amount',taken,imported,mid,clients);
+   insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,employee_debt,note,sheet_id,created_by)
+   values(mid,day,'sales',-taken,cash_value,momo_value,missing+client_total,'Fiche de '||emp.name,target,actor.id);
+   if missing>0 then insert into public.debts(employee_id,date,kind,amount,balance,note,sheet_id) values(emp.id,day,'shortage',missing,missing,'Manquant de la fiche du '||day,target); end if;
+    for line in select j.value from jsonb_array_elements(clients) as j(value) loop
+      insert into public.debts(employee_id,date,kind,amount,balance,note,sheet_id) values(emp.id,day,'credit',(line->>'amount')::bigint,(line->>'amount')::bigint,(line->>'client')||' · '||coalesce(line->>'contact',''),target);
+   end loop;
+  elsif action='manager.entrust' then
+    target:=(p->>'id')::uuid;mid:=(p->>'managerId')::uuid;day:=public.valid_date(p->>'date');
+    if exists(select 1 from public.day_closures where date=day) then raise exception 'Journée déjà clôturée.'; end if;
+   if not exists(select 1 from public.profiles where id=mid and role='manager') then raise exception 'Sélectionnez un compte gérant actif.'; end if;
+   if length(note)<3 or jsonb_typeof(p->'lines') is distinct from 'array' or jsonb_array_length(p->'lines') not between 1 and 100 then raise exception 'Produits et référence de remise obligatoires.'; end if;
+   if (select count(distinct item->>'productId') from jsonb_array_elements(p->'lines') item)<>jsonb_array_length(p->'lines') then raise exception 'Un produit apparaît plusieurs fois.'; end if;
+    for line in select j.value from jsonb_array_elements(p->'lines') as j(value) loop
+     select * into product from public.products where id=(line->>'productId')::uuid for update;
+     if not found then raise exception 'Produit introuvable.'; end if;
+     quantity:=public.nat(line,'quantity',100000); if quantity=0 then raise exception 'Quantité supérieure à zéro requise.'; end if;
+     stock_quantity:=quantity*case when product.stock_unit='case' then 1 else product.pack end;
+     price_value:=product.price*case when product.stock_unit='case' then 1 else product.pack end;
+     if stock_quantity>product.stock then raise exception 'Stock insuffisant : %.',product.name; end if;
+      entrusted_total:=entrusted_total+quantity*price_value; if entrusted_total>1000000000 then raise exception 'Valeur confiée trop élevée.'; end if;
+     update public.products set stock=stock-stock_quantity where id=product.id;
+     insert into public.stock_movements(date,product_id,quantity,type,note) values(day,product.id,-stock_quantity,'issue','Confié au gérant · '||note);
+     lines:=lines||jsonb_build_array(jsonb_build_object('productId',product.id,'quantity',quantity,'price',price_value,'stockUnit','case'));
+   end loop;
+    insert into public.manager_ledger(id,manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,note,lines,created_by) values(target,mid,day,'entrust',entrusted_total,0,0,note,lines,actor.id);
+  elsif action='manager.deposit' then
+    target:=(p->>'id')::uuid;mid:=case when actor.role='manager' then actor.id else (p->>'managerId')::uuid end;day:=public.valid_date(p->>'date');paid:=public.nat(p,'amount');
+    if exists(select 1 from public.day_closures where date=day) then raise exception 'Journée déjà clôturée.'; end if;
+   if paid=0 or length(note)<3 or coalesce(p->>'method','') not in ('cash','momo') then raise exception 'Montant, mode et référence de dépôt obligatoires.'; end if;
+   if not exists(select 1 from public.profiles where id=mid and role='manager') then raise exception 'Compte gérant introuvable.'; end if;
+   select * into balance from public.manager_balances(mid);
+   if paid>(case when p->>'method'='cash' then balance.cash else balance.momo end) then raise exception 'Le dépôt dépasse les fonds enregistrés pour ce mode de paiement.'; end if;
+   insert into public.manager_ledger(id,manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,note,created_by) values(target,mid,day,'deposit',0,case when p->>'method'='cash' then -paid else 0 end,case when p->>'method'='momo' then -paid else 0 end,note,actor.id);
+  elsif action='manager.inventory' then
+    target:=(p->>'id')::uuid;mid:=case when actor.role='manager' then actor.id else (p->>'managerId')::uuid end;day:=public.valid_date(p->>'date');paid:=public.nat(p,'actual');
+    if exists(select 1 from public.day_closures where date=day) then raise exception 'Journée déjà clôturée.'; end if;
+   if length(note)<3 or not exists(select 1 from public.profiles where id=mid and role='manager') then raise exception 'Compte et motif de comptage obligatoires.'; end if;
+   select * into balance from public.manager_balances(mid);
+   insert into public.manager_inventories(id,manager_id,date,expected,actual,gap,note,created_by) values(target,mid,day,balance.merchandise,paid,paid-balance.merchandise,note,actor.id);
+ elsif action='manager.reverse' then
+   select * into entry from public.manager_ledger where id=(p->>'id')::uuid;
+   note:=trim(coalesce(p->>'reason',''));
+    if not found or entry.kind not in ('entrust','deposit') or length(note)<5 then raise exception 'Opération ou motif d’annulation invalide.'; end if;
+    if exists(select 1 from public.manager_ledger where reversal_of=entry.id) then raise exception 'Opération déjà annulée.'; end if;
+    if exists(select 1 from public.day_closures where date=entry.date) then raise exception 'La journée de cette opération est clôturée.'; end if;
+   select * into balance from public.manager_balances(entry.manager_id);
+   if balance.merchandise<entry.merchandise_delta then raise exception 'Marchandise déjà consommée : régularisation nécessaire.'; end if;
+   if entry.kind='entrust' then
+      for line in select j.value from jsonb_array_elements(entry.lines) as j(value) loop
+       select * into strict product from public.products where id=(line->>'productId')::uuid for update;
+       quantity:=(line->>'quantity')::bigint*case when product.stock_unit='case' then 1 else product.pack end;
+       update public.products set stock=stock+quantity where id=product.id;
+       insert into public.stock_movements(date,product_id,quantity,type,note) values(public.local_day(),product.id,quantity,'reversal',note);
+     end loop;
+   end if;
+   insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,note,reversal_of,created_by) values(entry.manager_id,public.local_day(),'reversal',-entry.merchandise_delta,-entry.cash_delta,-entry.momo_delta,note,entry.id,actor.id);
+ elsif action='sheet.reverse' then
+   select * into sheet from public.daily_sheets where id=(p->>'id')::uuid;
+    if sheet.entry_mode is distinct from 'amount' then return public.apply_command_legacy_v2(p_id,p_command); end if;
+    if actor.role='manager' and sheet.manager_id<>actor.id then raise exception 'Cette fiche appartient à un autre compte gérant.'; end if;
+   note:=trim(coalesce(p->>'reason',''));
+   if sheet.status<>'validated' or length(note)<5 then raise exception 'Fiche annulée ou motif insuffisant.'; end if;
+   if exists(select 1 from public.day_closures where date=sheet.date) then raise exception 'Journée clôturée : annulation impossible.'; end if;
+    if exists(select 1 from public.debts d where d.sheet_id=sheet.id and d.balance<>d.amount) then raise exception 'Cette fiche comporte déjà un règlement.'; end if;
+   select * into strict entry from public.manager_ledger where sheet_id=sheet.id and kind='sales';
+   select * into balance from public.manager_balances(entry.manager_id);
+   if balance.cash<entry.cash_delta or balance.momo<entry.momo_delta then raise exception 'Des fonds ont déjà été déposés : régularisation nécessaire.'; end if;
+    update public.daily_sheets set status='reversed',reversal_reason=amount_command.note where id=sheet.id;
+   insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,employee_debt,note,reversal_of,sheet_id,created_by) values(entry.manager_id,public.local_day(),'reversal',-entry.merchandise_delta,-entry.cash_delta,-entry.momo_delta,-entry.employee_debt,note,entry.id,sheet.id,actor.id);
+    for debt in select d.* from public.debts d where d.sheet_id=sheet.id and d.balance>0 loop
+     insert into public.settlements(debt_id,amount,date,method,note) values(debt.id,debt.balance,public.local_day(),'reversal',note);
+     update public.debts set balance=0 where id=debt.id;
+   end loop;
+ elsif action='day.close' then
+   -- The historical validation already verifies all old sheets. Check amount-mode rows here.
+   day:=public.valid_date(p->>'date');
+   if exists(select 1 from public.daily_sheets where date=day and status='validated' and entry_mode='amount' and merchandise_value<>cash+momo+expense+credit+shortage) then raise exception 'Un écart reste à expliquer.'; end if;
+   return public.apply_command_legacy_v2(p_id,p_command);
+ elsif action='debt.settle' then
+   select * into debt from public.debts where id=(p->>'id')::uuid;
+    select * into sheet from public.daily_sheets where id=debt.sheet_id;
+    if sheet.entry_mode='amount' and actor.role='manager' and sheet.manager_id<>actor.id then raise exception 'Cette dette appartient à un autre compte gérant.'; end if;
+   perform public.apply_command_legacy_v2(p_id,p_command);
+   if sheet.entry_mode='amount' then
+     paid:=public.nat(p,'amount');
+     insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,employee_debt,note,created_by) values(sheet.manager_id,public.valid_date(p->>'date'),'repayment',0,case when p->>'method'='cash' then paid else 0 end,case when p->>'method'='momo' then paid else 0 end,-paid,'Remboursement · '||debt.note,actor.id);
+   end if;
+   return jsonb_build_object('ok',true,'replayed',false);
+ elsif action='product.create' then
+   if p->>'stockUnit' is distinct from 'case' then raise exception 'Les nouveaux prix doivent être définis par casier / carton.'; end if;
+   perform public.apply_command_legacy_v2(p_id,p_command);
+   update public.products set stock_unit='case' where id=(p->>'id')::uuid;
+   return jsonb_build_object('ok',true,'replayed',false);
+ else return public.apply_command_legacy_v2(p_id,p_command);
+ end if;
+ insert into public.command_receipts(id,user_id,command) values(p_id,actor.id,p_command);
+ update public.sync_events set changed_at=clock_timestamp() where id=1;
+ return jsonb_build_object('ok',true,'replayed',false);
+end $$;
+grant execute on function public.apply_command(uuid,jsonb) to authenticated;
+revoke all on function public.apply_command(uuid,jsonb) from public,anon;
+
+alter function public.get_snapshot() rename to get_snapshot_legacy_v2;
+revoke all on function public.get_snapshot_legacy_v2() from public,anon,authenticated;
+create function public.get_snapshot() returns jsonb
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare result jsonb; actor public.profiles%rowtype; item jsonb; rows jsonb:='[]';
+begin
+ result:=public.get_snapshot_legacy_v2();
+ select * into strict actor from public.profiles where id=auth.uid();
+ result:=jsonb_set(result,'{data,calculationVersion}','3');
+ for item in select value from jsonb_array_elements(result#>'{data,products}') loop
+   item:=item||jsonb_build_object('stockUnit',(select stock_unit from public.products where id=(item->>'id')::uuid));
+   if actor.role<>'admin' then item:=item||jsonb_build_object('cost',0); end if;
+   rows:=rows||jsonb_build_array(item);
+ end loop;
+ result:=jsonb_set(result,'{data,products}',rows);rows:='[]';
+ for item in select value from jsonb_array_elements(result#>'{data,sheets}') loop
+   item:=item||(select jsonb_build_object('mode',entry_mode,'merchandiseValue',merchandise_value,'importedValue',imported_value,'managerId',manager_id,'clientCredits',client_credits,'shortageBasis',shortage_basis) from public.daily_sheets where id=(item->>'id')::uuid);
+   if actor.role<>'admin' then item:=jsonb_set(item,'{lines}',coalesce((select jsonb_agg(line||jsonb_build_object('cost',0)) from jsonb_array_elements(item->'lines') line),'[]')); end if;
+   rows:=rows||jsonb_build_array(item);
+ end loop;
+ result:=jsonb_set(result,'{data,sheets}',rows);
+ -- Audit snapshots contain old/new data and are not part of a manager's response.
+ if actor.role<>'admin' then result:=jsonb_set(result,'{data,audit}','[]'); end if;
+ result:=jsonb_set(result,'{data,managerLedger}',coalesce((select jsonb_agg(jsonb_build_object('id',l.id,'managerId',l.manager_id,'date',l.date,'kind',l.kind,'merchandiseDelta',l.merchandise_delta,'cashDelta',l.cash_delta,'momoDelta',l.momo_delta,'employeeDebt',l.employee_debt,'note',l.note,'sheetId',l.sheet_id,'reversalOf',l.reversal_of,'lines',l.lines) order by l.created_at,l.id) from public.manager_ledger l where actor.role='admin' or l.manager_id=actor.id),'[]'));
+ result:=jsonb_set(result,'{data,managerInventories}',coalesce((select jsonb_agg(jsonb_build_object('id',i.id,'managerId',i.manager_id,'date',i.date,'expected',i.expected,'actual',i.actual,'gap',i.gap,'note',i.note) order by i.created_at) from public.manager_inventories i where actor.role='admin' or i.manager_id=actor.id),'[]'));
+ return result;
+end $$;
+grant execute on function public.get_snapshot() to authenticated;
+revoke all on function public.get_snapshot() from public,anon;
+notify pgrst,'reload schema';
+$migration_0006$;
+    raise notice '202611170006_amounts_and_manager_account.sql : installee.';
+  end if;
+end $etape_0006$;
+
+-- 202611170007_disable_mfa_temporarily.sql
+do $etape_0007$
+begin
+  execute $migration_0007$
+-- Temporarily disable mandatory TOTP/AAL2 enforcement.
+-- Password authentication, role checks, session expiry, inactivity timeout,
+-- revocation and audit logging remain active. Existing TOTP factors are kept
+-- configured in Supabase Auth and are not deleted.
+select pg_advisory_xact_lock(763412001);
+
+create or replace function public.require_secure_session(p_touch boolean default false) returns uuid
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare
+  claims jsonb := auth.jwt(); subject uuid := auth.uid(); sid uuid;
+  auth_created timestamptz; deadline timestamptz; current_session public.security_sessions%rowtype;
+begin
+  if subject is null or not exists(select 1 from public.profiles where id=subject and role in ('admin','manager')) then
+    raise exception using errcode='42501',message='Votre compte attend l’attribution d’un rôle par l’administrateur.';
+  end if;
+  begin sid := (claims->>'session_id')::uuid; exception when others then sid := null; end;
+  if sid is null then raise exception using errcode='42501',message='SESSION_EXPIRED'; end if;
+  select created_at,not_after into auth_created,deadline from auth.sessions where id=sid and user_id=subject;
+  if not found or auth_created<now()-interval '8 hours' or (deadline is not null and deadline<=now()) then
+    raise exception using errcode='42501',message='SESSION_EXPIRED';
+  end if;
+  insert into public.security_sessions(session_id,user_id) values(sid,subject) on conflict do nothing;
+  select * into current_session from public.security_sessions where session_id=sid for update;
+  if current_session.user_id<>subject or current_session.revoked_at is not null then
+    raise exception using errcode='42501',message='SESSION_REVOKED';
+  end if;
+  if current_session.last_seen<now()-interval '15 minutes' then raise exception using errcode='42501',message='SESSION_EXPIRED'; end if;
+  if p_touch then update public.security_sessions set last_seen=now() where session_id=sid; end if;
+  return subject;
+end $$;
+
+create or replace function public.get_security_status() returns jsonb
+language plpgsql stable security definer set search_path=public,pg_temp as $$
+declare account public.profiles%rowtype;
+begin
+  select * into account from public.profiles where id=auth.uid();
+  if not found or account.role not in ('admin','manager') then raise exception using errcode='42501',message='Votre compte attend l’attribution d’un rôle par l’administrateur.'; end if;
+  return jsonb_build_object('securityVersion',1,'mfaRequired',false,'role',account.role,'idleMinutes',15,'sessionHours',8);
+end $$;
+
+revoke all on function public.require_secure_session(boolean),public.get_security_status() from public,anon,authenticated;
+grant execute on function public.get_security_status() to authenticated;
+notify pgrst,'reload schema';
+$migration_0007$;
+  raise notice '202611170007_disable_mfa_temporarily.sql : reglage du projet applique.';
+end $etape_0007$;
+
+-- 202612070008_products_bottles_inventory.sql
+do $etape_0008$
+declare installed boolean[] := array[
+    to_regclass('public.legacy_product_units') is not null,
+    to_regclass('public.legacy_movement_units') is not null,
+    to_regclass('public.stock_receipts') is not null,
+    to_regclass('public.inventory_sessions') is not null,
+    to_regclass('public.inventory_lines') is not null,
+    to_regclass('public.inventory_baselines') is not null,
+    to_regprocedure('public.bottles(bigint,bigint,integer)') is not null,
+    to_regprocedure('public.stock_parts(bigint,integer)') is not null,
+    to_regprocedure('public.inventory_sold(bigint,bigint,bigint)') is not null,
+    to_regprocedure('public.stock_value(bigint,bigint)') is not null,
+    to_regprocedure('public.prepare_command(uuid,jsonb)') is not null,
+    to_regprocedure('public.finish_command(uuid,jsonb)') is not null,
+    to_regprocedure('public.apply_command_v3(uuid,jsonb)') is not null,
+    to_regprocedure('public.get_snapshot_v3()') is not null,
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.products') and attname='family' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.products') and attname='case_price' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.stock_movements') and attname='recorded_at' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.sale_lines') and attname='cases_sold' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.sale_lines') and attname='case_price' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.sale_lines') and attname='sale_amount' and not attisdropped)
+  ];
+begin
+  if (select bool_and(value) from unnest(installed) as checks(value)) then
+    raise notice '202612070008_products_bottles_inventory.sql : deja installee, donnees conservees.';
+  elsif exists(select 1 from unnest(installed) as checks(value) where value) then
+    raise exception 'Etat incomplet pour 202612070008_products_bottles_inventory.sql. Transaction annulee : verifier le schema avant de reprendre.';
+  else
+    execute $migration_0008$
+-- V4: physical stock for the whole bar, expressed in bottles / individual items.
+-- Custody remains a financial transfer; it is never counted as a physical sale.
+select pg_advisory_xact_lock(763412001);
+select set_config('comptoir.action','migration.bottles',true);
+
+create function public.bottles(p_cases bigint,p_bottles bigint,p_pack integer default 24)
+returns bigint language plpgsql immutable set search_path=public,pg_temp as $$
+begin
+ if p_cases is null or p_bottles is null or p_pack is null or p_cases<0 or p_bottles<0 or p_pack not between 1 and 1000 then raise exception 'Quantités ou conditionnement invalides.'; end if;
+ if p_cases*p_pack+p_bottles>1000000000 then raise exception 'Quantité trop élevée.'; end if;
+ return p_cases*p_pack+p_bottles;
+end $$;
+create function public.stock_parts(p_quantity bigint,p_pack integer default 24)
+returns jsonb language plpgsql immutable set search_path=public,pg_temp as $$
+begin
+ if p_quantity is null or p_quantity<0 or p_pack is null or p_pack not between 1 and 1000 then raise exception 'Quantité ou conditionnement invalide.'; end if;
+ return jsonb_build_object('cases',p_quantity/p_pack,'bottles',p_quantity%p_pack);
+end $$;
+create function public.inventory_sold(p_opening bigint,p_supplies bigint,p_counted bigint)
+returns bigint language plpgsql immutable set search_path=public,pg_temp as $$
+begin
+ if p_opening is null or p_supplies is null or p_counted is null or least(p_opening,p_supplies,p_counted)<0 or p_counted>p_opening+p_supplies then raise exception 'Le comptage dépasse le stock initial et les entrées. Vérifiez les approvisionnements.'; end if;
+ return p_opening+p_supplies-p_counted;
+end $$;
+create function public.stock_value(p_quantity bigint,p_price bigint)
+returns bigint language plpgsql immutable set search_path=public,pg_temp as $$
+begin
+ if p_quantity is null or p_price is null or least(p_quantity,p_price)<0 then raise exception 'Quantité ou prix invalide.'; end if;
+ return p_quantity*p_price;
+end $$;
+
+-- Preserve the exact historical denomination, prices and movement quantities.
+create table public.legacy_product_units (
+ product_id uuid primary key references public.products(id) on delete restrict,
+ factor integer not null check(factor>0), original jsonb not null
+);
+insert into public.legacy_product_units
+select id,case when stock_unit='case' then case when pack>1 then pack when lower(name)~'(beaufort|béninoise|beninoise|légende|legende|blond|heineken|budweiser|desperado|savana)' then 24 else 1 end else 1 end,to_jsonb(p) from public.products p;
+create table public.legacy_movement_units (
+ movement_id uuid primary key references public.stock_movements(id) on delete restrict,
+ quantity bigint not null
+);
+insert into public.legacy_movement_units select m.id,m.quantity*u.factor from public.stock_movements m join public.legacy_product_units u on u.product_id=m.product_id;
+alter table public.products add column family text not null default 'other' check(family in ('sobebra','other'));
+alter table public.products add column case_price bigint check(case_price between 1 and 1000000000000);
+update public.products p set
+ family=case when lower(p.name)~'(beaufort|béninoise|beninoise|légende|legende|blond|heineken|budweiser|desperado|savana)' then 'sobebra' else 'other' end,
+ stock=p.stock*u.factor,cost=round(p.cost::numeric/u.factor)::bigint,price=greatest(1,round(p.price::numeric/u.factor)::bigint),
+ case_price=case when lower(p.name)~'(beaufort|béninoise|beninoise|légende|legende|blond|heineken|budweiser|desperado|savana)' then case when p.stock_unit='case' then p.price else p.price*(case when p.pack>1 then p.pack else 24 end) end end,
+ pack=case when lower(p.name)~'(beaufort|béninoise|beninoise|légende|legende|blond|heineken|budweiser|desperado|savana)' then case when p.pack>1 then p.pack else 24 end else 1 end,
+ threshold=p.threshold*u.factor,stock_unit='bottle'
+from public.legacy_product_units u where u.product_id=p.id;
+alter table public.products add constraint product_family_pack check((family='other' and pack=1 and case_price is null) or (family='sobebra' and case_price is not null));
+alter table public.products alter column pack set default 24;
+alter table public.stock_movements add column recorded_at timestamptz not null default clock_timestamp();
+alter table public.sale_lines add column cases_sold bigint not null default 0 check(cases_sold>=0);
+alter table public.sale_lines add column case_price bigint;
+alter table public.sale_lines add column sale_amount bigint check(sale_amount>=0);
+
+create table public.stock_receipts (
+ id uuid primary key default gen_random_uuid(),product_id uuid not null references public.products(id) on delete restrict,
+ date date not null,quantity bigint not null check(quantity>0),purchase_amount bigint not null check(purchase_amount>=0),
+ supplier text not null check(length(trim(supplier))>=2),reference text not null default '',cost bigint not null,price bigint not null,
+ created_at timestamptz not null default clock_timestamp(),created_by uuid not null references public.profiles(id) on delete restrict
+);
+create index stock_receipts_product_idx on public.stock_receipts(product_id,created_at);
+create table public.inventory_sessions (
+ id uuid primary key,date date not null,kind text not null check(kind in ('initial','periodic')),note text not null check(length(trim(note))>=3),
+ created_at timestamptz not null default clock_timestamp(),created_by uuid not null references public.profiles(id) on delete restrict
+);
+create table public.inventory_lines (
+ inventory_id uuid not null references public.inventory_sessions(id) on delete restrict,product_id uuid not null references public.products(id) on delete restrict,
+ opening bigint not null,supplies bigint not null,counted bigint not null check(counted>=0),sold bigint not null check(sold>=0),declared bigint not null check(declared>=0),gap bigint not null,
+ cost bigint not null,price bigint not null,opening_at timestamptz not null,previous_stock bigint not null,baseline_quantity bigint not null,primary key(inventory_id,product_id),check(gap=sold-declared)
+);
+create index inventory_lines_product_idx on public.inventory_lines(product_id);
+create table public.inventory_baselines (
+ product_id uuid primary key references public.products(id) on delete restrict,quantity bigint not null check(quantity>=0),at timestamptz not null,
+ inventory_id uuid references public.inventory_sessions(id) on delete restrict
+);
+insert into public.inventory_baselines(product_id,quantity,at) select id,stock,clock_timestamp() from public.products;
+
+-- Shared transactional/idempotent command envelope, used by the following migrations.
+create function public.prepare_command(p_id uuid,p_command jsonb) returns boolean
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare previous public.command_receipts%rowtype;
+begin
+ perform pg_advisory_xact_lock(763412001); perform public.require_secure_session(true);
+ if p_id is null or jsonb_typeof(p_command->'payload') is distinct from 'object' or nullif(p_command->>'type','') is null or pg_column_size(p_command)>65536 then raise exception 'Commande invalide ou trop volumineuse.'; end if;
+ select * into previous from public.command_receipts where id=p_id;
+ if found then
+  if previous.user_id<>auth.uid() or previous.command<>p_command then raise exception 'Identifiant de commande déjà utilisé.'; end if;
+  return true;
+ end if;
+ perform set_config('comptoir.action',p_command->>'type',true); return false;
+end $$;
+create function public.finish_command(p_id uuid,p_command jsonb) returns jsonb
+language plpgsql security definer set search_path=public,pg_temp as $$
+begin
+ insert into public.command_receipts(id,user_id,command) values(p_id,auth.uid(),p_command);
+ update public.sync_events set changed_at=clock_timestamp() where id=1;
+ return jsonb_build_object('ok',true,'replayed',false);
+end $$;
+
+alter function public.apply_command(uuid,jsonb) rename to apply_command_v3;
+revoke all on function public.apply_command_v3(uuid,jsonb) from public,anon,authenticated;
+create function public.apply_command(p_id uuid,p_command jsonb) returns jsonb
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare actor public.profiles%rowtype;p jsonb:=p_command->'payload';action text:=p_command->>'type';prod public.products%rowtype;emp public.employees%rowtype;
+ baseline public.inventory_baselines%rowtype;sheet public.daily_sheets%rowtype;settings public.bar_settings%rowtype;
+ item jsonb;target uuid;mid uuid;day date;stamp timestamptz;quantity bigint;actual bigint;opening bigint;supplied bigint;declared bigint;sold bigint;amount bigint;total bigint:=0;
+ cash_v bigint;momo_v bigint;expense_v bigint;credit_v bigint;missing bigint;received_v bigint;cases_v bigint;family_v text;pack_v integer;note_v text;reason_v text;clients jsonb;lines_v jsonb:='[]';balance record;
+begin
+ if public.prepare_command(p_id,p_command) then return jsonb_build_object('ok',true,'replayed',true); end if;
+ select * into strict actor from public.profiles where id=auth.uid();
+ if action in ('product.create','product.update','stock.supply','stock.inventory','inventory.record','manager.entrust','manager.reverse') and actor.role<>'admin' then raise exception 'Action réservée à l’administrateur.'; end if;
+ note_v:=trim(coalesce(p->>'note',''));
+ if action in ('product.create','product.update') then
+  family_v:=p->>'family';if family_v is null or family_v not in ('sobebra','other') then raise exception 'Choisissez la famille du produit dans la nouvelle fiche.'; end if;
+  pack_v:=case when family_v='other' then 1 else public.nat(p,'pack',1000) end;
+  if pack_v<1 then raise exception 'Conditionnement supérieur à zéro requis.'; end if;
+  target:=(p->>'id')::uuid;
+  if action='product.create' then
+   quantity:=public.nat(p,'stock');
+   insert into public.products(id,name,category,pack,cost,price,case_price,family,threshold,stock,stock_unit)
+   values(target,trim(p->>'name'),p->>'category',pack_v,public.nat(p,'cost'),public.nat(p,'price'),case when family_v='sobebra' then public.nat(p,'casePrice',1000000000000) end,family_v,public.nat(p,'threshold'),quantity,'bottle');
+   stamp:=clock_timestamp();insert into public.inventory_baselines(product_id,quantity,at) values(target,quantity,stamp);
+   if quantity>0 then insert into public.stock_movements(date,product_id,quantity,type,note,recorded_at) values(public.local_day(),target,quantity,'supply','Stock initial à la création',stamp); end if;
+  else
+   update public.products set name=trim(p->>'name'),category=p->>'category',pack=pack_v,cost=public.nat(p,'cost'),price=public.nat(p,'price'),case_price=case when family_v='sobebra' then public.nat(p,'casePrice',1000000000000) end,family=family_v,threshold=public.nat(p,'threshold') where id=target;
+   if not found then raise exception 'Produit introuvable.'; end if;
+  end if;
+ elsif action='stock.supply' then
+  select * into prod from public.products where id=(p->>'productId')::uuid for update;if not found then raise exception 'Produit introuvable.'; end if;
+  day:=public.valid_date(p->>'date');quantity:=public.nat(p,'quantity');if quantity=0 then raise exception 'Quantité supérieure à zéro requise.'; end if;
+  if length(trim(coalesce(p->>'supplier',note_v)))<2 then raise exception 'Fournisseur obligatoire.'; end if;
+  stamp:=clock_timestamp();
+  amount:=case when p ? 'purchaseAmount' then public.nat(p,'purchaseAmount',1000000000000) else quantity*prod.cost end;
+  insert into public.stock_receipts(id,product_id,date,quantity,purchase_amount,supplier,reference,cost,price,created_at,created_by)
+  values(coalesce(nullif(p->>'id','')::uuid,gen_random_uuid()),prod.id,day,quantity,amount,trim(coalesce(p->>'supplier',note_v)),coalesce(p->>'reference',''),prod.cost,prod.price,stamp,actor.id);
+  update public.products set stock=stock+quantity where id=prod.id;
+  insert into public.stock_movements(date,product_id,quantity,type,note,recorded_at) values(day,prod.id,quantity,'supply',coalesce(nullif(note_v,''),p->>'supplier'),stamp);
+ elsif action in ('inventory.record','stock.inventory') then
+  if action='stock.inventory' then p:=p||jsonb_build_object('id',gen_random_uuid(),'kind','periodic','lines',jsonb_build_array(jsonb_build_object('productId',p->>'productId','actual',p->'actual'))); end if;
+  target:=(p->>'id')::uuid;day:=public.valid_date(p->>'date');stamp:=clock_timestamp();
+  if length(note_v)<3 or coalesce(p->>'kind','') not in ('initial','periodic') or jsonb_typeof(p->'lines') is distinct from 'array' or jsonb_array_length(p->'lines') not between 1 and 100 then raise exception 'Comptage et motif obligatoires (100 produits maximum).'; end if;
+  if (select count(distinct x->>'productId') from jsonb_array_elements(p->'lines') x)<>jsonb_array_length(p->'lines') then raise exception 'Un produit apparaît plusieurs fois.'; end if;
+  insert into public.inventory_sessions(id,date,kind,note,created_at,created_by) values(target,day,p->>'kind',note_v,stamp,actor.id);
+  for item in select value from jsonb_array_elements(p->'lines') loop
+   select * into prod from public.products where id=(item->>'productId')::uuid for update;if not found then raise exception 'Produit introuvable.'; end if;
+   select * into strict baseline from public.inventory_baselines where product_id=prod.id;
+   if day<(baseline.at at time zone 'Africa/Porto-Novo')::date then raise exception 'Le comptage doit être postérieur au précédent inventaire.'; end if;
+   actual:=public.nat(item,'actual');opening:=baseline.quantity;supplied:=0;declared:=0;sold:=0;
+   if p->>'kind'='initial' then
+    if exists(select 1 from public.inventory_lines il join public.inventory_sessions i on i.id=il.inventory_id where il.product_id=prod.id and i.kind='initial') then raise exception 'Stock initial déjà compté : utilisez un inventaire périodique.'; end if;
+    opening:=actual;
+   else
+    select coalesce(sum(m.quantity),0) into supplied from public.stock_movements m where m.product_id=prod.id and m.type='supply' and m.recorded_at>baseline.at and m.recorded_at<=stamp;
+    select coalesce(sum(l.sold),0) into declared from public.sale_lines l join public.daily_sheets s on s.id=l.sheet_id where l.product_id=prod.id and s.status='validated' and s.created_at>baseline.at and s.created_at<=stamp;
+    sold:=public.inventory_sold(opening,supplied,actual);
+   end if;
+   insert into public.inventory_lines values(target,prod.id,opening,supplied,actual,sold,declared,sold-declared,prod.cost,prod.price,baseline.at,prod.stock,baseline.quantity);
+   insert into public.stock_movements(date,product_id,quantity,type,note,recorded_at) values(day,prod.id,actual-prod.stock,'inventory',note_v,stamp);
+   update public.products set stock=actual where id=prod.id;
+   update public.inventory_baselines set quantity=actual,at=stamp,inventory_id=target where product_id=prod.id;
+  end loop;
+ elsif action='manager.entrust' then
+  target:=(p->>'id')::uuid;mid:=(p->>'managerId')::uuid;day:=public.valid_date(p->>'date');
+  if not exists(select 1 from public.profiles where id=mid and role='manager') then raise exception 'Sélectionnez un compte gérant actif.'; end if;
+  if exists(select 1 from public.day_closures where date=day) then raise exception 'Journée déjà clôturée.'; end if;
+  if length(note_v)<3 or jsonb_typeof(p->'lines') is distinct from 'array' or jsonb_array_length(p->'lines') not between 1 and 100 then raise exception 'Produits et référence obligatoires.'; end if;
+  if (select count(distinct x->>'productId') from jsonb_array_elements(p->'lines') x)<>jsonb_array_length(p->'lines') then raise exception 'Un produit apparaît plusieurs fois.'; end if;
+  for item in select value from jsonb_array_elements(p->'lines') loop
+   select * into prod from public.products where id=(item->>'productId')::uuid;if not found then raise exception 'Produit introuvable.'; end if;
+   quantity:=public.nat(item,'quantity');if quantity=0 or quantity>prod.stock then raise exception 'Quantité nulle ou stock insuffisant : %.',prod.name; end if;
+   amount:=case when prod.family='sobebra' then (quantity/prod.pack)*prod.case_price+(quantity%prod.pack)*prod.price else quantity*prod.price end;
+   total:=total+amount;lines_v:=lines_v||jsonb_build_array(jsonb_build_object('productId',prod.id,'quantity',quantity,'price',prod.price,'stockUnit','bottle'));
+  end loop;
+  insert into public.manager_ledger(id,manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,note,lines,created_by) values(target,mid,day,'entrust',total,0,0,note_v,lines_v,actor.id);
+ elsif action='manager.reverse' then
+  -- V4 custody never removes physical stock. Delegate after removing legacy stock compensation.
+  declare entry public.manager_ledger%rowtype;begin
+   select * into entry from public.manager_ledger where id=(p->>'id')::uuid;
+   reason_v:=trim(coalesce(p->>'reason',''));
+   if not found or entry.kind not in ('entrust','deposit') or length(reason_v)<5 then raise exception 'Opération ou motif invalide.'; end if;
+   if exists(select 1 from public.manager_ledger where reversal_of=entry.id) then raise exception 'Opération déjà annulée.'; end if;
+   if exists(select 1 from public.day_closures where date=entry.date) then raise exception 'Journée clôturée.'; end if;
+   select * into balance from public.manager_balances(entry.manager_id);
+   if balance.merchandise<entry.merchandise_delta then raise exception 'Marchandise déjà consommée : régularisation nécessaire.'; end if;
+   insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,note,reversal_of,created_by) values(entry.manager_id,public.local_day(),'reversal',-entry.merchandise_delta,-entry.cash_delta,-entry.momo_delta,reason_v,entry.id,actor.id);
+  end;
+ elsif action='sheet.create' and p->>'mode'='products' then
+  target:=(p->>'id')::uuid;day:=public.valid_date(p->>'date');mid:=case when actor.role='manager' then actor.id else nullif(p->>'managerId','')::uuid end;
+  select * into emp from public.employees where id=(p->>'employeeId')::uuid;
+  if not found or day<emp.hired_on or (emp.departed_on is not null and day>emp.departed_on) then raise exception 'Serveuse non active à cette date.'; end if;
+  if mid is not null and not exists(select 1 from public.profiles where id=mid and role='manager') then raise exception 'Compte gérant invalide.'; end if;
+  if exists(select 1 from public.day_closures where date=day) then raise exception 'Journée déjà clôturée.'; end if;
+  if jsonb_typeof(p->'lines') is distinct from 'array' or jsonb_array_length(p->'lines') not between 1 and 100 then raise exception 'Ajoutez au moins un produit.'; end if;
+  if (select count(distinct x->>'productId') from jsonb_array_elements(p->'lines') x)<>jsonb_array_length(p->'lines') then raise exception 'Un produit apparaît plusieurs fois.'; end if;
+  for item in select value from jsonb_array_elements(p->'lines') loop
+   select * into prod from public.products where id=(item->>'productId')::uuid for update;if not found then raise exception 'Produit introuvable.'; end if;
+   received_v:=public.nat(item,'received',100000);sold:=public.nat(item,'sold',100000);cases_v:=case when item ? 'casesSold' then public.nat(item,'casesSold',100000) else 0 end;
+   if received_v=0 or sold>received_v or received_v>prod.stock or cases_v*prod.pack>sold or (prod.family='other' and cases_v<>0) then raise exception 'Quantités incohérentes ou stock insuffisant : %.',prod.name; end if;
+   total:=total+case when prod.family='sobebra' then cases_v*prod.case_price+(sold-cases_v*prod.pack)*prod.price else sold*prod.price end;
+  end loop;
+  if total>1000000000 then raise exception 'Valeur de fiche trop élevée.'; end if;
+  select * into strict settings from public.bar_settings where id=1;
+  cash_v:=public.nat(p,'cash');momo_v:=public.nat(p,'momo');expense_v:=public.nat(p,'expense');credit_v:=public.nat(p,'credit');missing:=total-cash_v-momo_v-expense_v-credit_v;
+  if public.nat(p,'deposit')<>0 then raise exception 'Les dépôts se saisissent dans le compte du gérant.'; end if;
+  if missing<0 then raise exception 'Le total déclaré dépasse les ventes.'; end if;
+  if credit_v>0 then if not settings.credit_allowed then raise exception 'Les ventes à crédit sont désactivées.'; end if;perform public.check_debt_limit(emp.id,credit_v,'credit'); end if;
+  if mid is not null then select * into balance from public.manager_balances(mid);if balance.merchandise<total then raise exception 'Confiez d’abord la marchandise au compte du gérant.'; end if;end if;
+  stamp:=clock_timestamp();
+  insert into public.daily_sheets(id,date,employee_id,cash,momo,expense,expense_note,deposit,credit,client,note,shortage,created_by,shortage_basis,entry_mode,manager_id,created_at)
+  values(target,day,emp.id,cash_v,momo_v,expense_v,trim(coalesce(p->>'expenseNote','')),0,credit_v,trim(coalesce(p->>'client','')),note_v,missing,actor.id,'sold','products',mid,stamp);
+  for item in select value from jsonb_array_elements(p->'lines') loop
+   select * into strict prod from public.products where id=(item->>'productId')::uuid;
+   sold:=public.nat(item,'sold',100000);cases_v:=case when item ? 'casesSold' then public.nat(item,'casesSold',100000) else 0 end;
+   amount:=case when prod.family='sobebra' then cases_v*prod.case_price+(sold-cases_v*prod.pack)*prod.price else sold*prod.price end;
+   insert into public.sale_lines(sheet_id,product_id,received,sold,price,cost,cases_sold,case_price,sale_amount) values(target,prod.id,public.nat(item,'received',100000),sold,prod.price,prod.cost,cases_v,prod.case_price,amount);
+   update public.products set stock=stock-sold where id=prod.id;
+   if sold>0 then insert into public.stock_movements(date,product_id,quantity,type,note,sheet_id,recorded_at) values(day,prod.id,-sold,'issue',emp.name,target,stamp);end if;
+  end loop;
+  if mid is not null then insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,employee_debt,note,sheet_id,created_by) values(mid,day,'sales',-total,cash_v,momo_v,missing+credit_v,'Fiche de '||emp.name,target,actor.id);end if;
+  if missing>0 then insert into public.debts(employee_id,date,kind,amount,balance,note,sheet_id) values(emp.id,day,'shortage',missing,missing,'Manquant de la fiche du '||day,target);end if;
+  if credit_v>0 then insert into public.debts(employee_id,date,kind,amount,balance,note,sheet_id) values(emp.id,day,'credit',credit_v,credit_v,p->>'client',target);end if;
+ elsif action='sheet.reverse' then
+  select * into sheet from public.daily_sheets where id=(p->>'id')::uuid;
+  if sheet.entry_mode<>'products' or not exists(select 1 from public.sale_lines where sheet_id=sheet.id and sale_amount is not null) then return public.apply_command_v3(p_id,p_command);end if;
+  reason_v:=trim(coalesce(p->>'reason',''));
+  if sheet.status<>'validated' or length(reason_v)<5 then raise exception 'Fiche annulée ou motif insuffisant.';end if;
+  if actor.role='manager' and sheet.manager_id is distinct from actor.id then raise exception 'Cette fiche appartient à un autre compte gérant.';end if;
+  if exists(select 1 from public.day_closures where date=sheet.date) then raise exception 'Journée clôturée.';end if;
+  if exists(select 1 from public.debts where sheet_id=sheet.id and balance<>amount) then raise exception 'Cette fiche comporte déjà un règlement.';end if;
+  if exists(select 1 from public.inventory_lines il join public.inventory_sessions i on i.id=il.inventory_id join public.sale_lines l on l.product_id=il.product_id where l.sheet_id=sheet.id and i.kind='periodic' and sheet.created_at>il.opening_at and sheet.created_at<=i.created_at) then raise exception 'Fiche déjà rapprochée dans un inventaire : enregistrez une régularisation.';end if;
+  if sheet.manager_id is not null then
+   select * into balance from public.manager_balances(sheet.manager_id);if balance.cash<sheet.cash or balance.momo<sheet.momo then raise exception 'Des fonds ont déjà été déposés : régularisation nécessaire.';end if;
+   insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,employee_debt,note,sheet_id,reversal_of,created_by)
+   select manager_id,public.local_day(),'reversal',-merchandise_delta,-cash_delta,-momo_delta,-employee_debt,reason_v,sheet.id,id,actor.id from public.manager_ledger where sheet_id=sheet.id and kind='sales';
+  end if;
+  update public.daily_sheets set status='reversed',reversal_reason=reason_v where id=sheet.id;
+  for item in select to_jsonb(l) from public.sale_lines l where sheet_id=sheet.id loop
+   quantity:=(item->>'sold')::bigint;update public.products set stock=stock+quantity where id=(item->>'product_id')::uuid;
+   if quantity>0 then insert into public.stock_movements(date,product_id,quantity,type,note,sheet_id) values(public.local_day(),(item->>'product_id')::uuid,quantity,'reversal',reason_v,sheet.id);end if;
+  end loop;
+  insert into public.settlements(debt_id,amount,date,method,note) select id,balance,public.local_day(),'reversal',reason_v from public.debts where sheet_id=sheet.id and balance>0;
+  update public.debts set balance=0 where sheet_id=sheet.id;
+ else return public.apply_command_v3(p_id,p_command);
+ end if;
+ return public.finish_command(p_id,p_command);
+end $$;
+
+alter function public.get_snapshot() rename to get_snapshot_v3;
+revoke all on function public.get_snapshot_v3() from public,anon,authenticated;
+create function public.get_snapshot() returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare result jsonb;is_admin boolean;
+begin
+ result:=public.get_snapshot_v3();is_admin:=result#>>'{profile,role}'='admin';
+ result:=jsonb_set(result,'{data,featureVersion}','4');
+ result:=jsonb_set(result,'{data,products}',coalesce((select jsonb_agg(item||jsonb_build_object('family',p.family,'casePrice',p.case_price)) from jsonb_array_elements(result#>'{data,products}') item join public.products p on p.id=(item->>'id')::uuid),'[]'));
+ result:=jsonb_set(result,'{data,movements}',coalesce((select jsonb_agg(item||jsonb_build_object('quantity',coalesce(u.quantity,m.quantity),'recordedAt',m.recorded_at)) from jsonb_array_elements(result#>'{data,movements}') item join public.stock_movements m on m.id=(item->>'id')::uuid left join public.legacy_movement_units u on u.movement_id=m.id),'[]'));
+ result:=jsonb_set(result,'{data,sheets}',coalesce((select jsonb_agg(item||jsonb_build_object('lines',coalesce((select jsonb_agg(jsonb_build_object('productId',l.product_id,'received',l.received,'sold',l.sold,'price',l.price,'cost',case when is_admin then l.cost else 0 end,'casesSold',l.cases_sold,'casePrice',l.case_price,'amount',l.sale_amount)) from public.sale_lines l where l.sheet_id=(item->>'id')::uuid),'[]'))) from jsonb_array_elements(result#>'{data,sheets}') item),'[]'));
+ result:=jsonb_set(result,'{data,stockReceipts}',case when is_admin then coalesce((select jsonb_agg(jsonb_build_object('id',id,'productId',product_id,'date',date,'quantity',quantity,'purchaseAmount',purchase_amount,'supplier',supplier,'reference',reference,'cost',cost,'price',price,'createdAt',created_at) order by created_at) from public.stock_receipts),'[]') else '[]'::jsonb end);
+ result:=jsonb_set(result,'{data,inventories}',coalesce((select jsonb_agg(jsonb_build_object('id',i.id,'date',i.date,'kind',i.kind,'note',i.note,'createdAt',i.created_at,'lines',coalesce((select jsonb_agg(jsonb_build_object('productId',l.product_id,'opening',l.opening,'supplies',l.supplies,'counted',l.counted,'sold',l.sold,'declared',l.declared,'gap',l.gap,'cost',case when is_admin then l.cost else 0 end,'price',l.price,'openingAt',l.opening_at,'previousStock',l.previous_stock,'baselineQuantity',l.baseline_quantity)) from public.inventory_lines l where l.inventory_id=i.id),'[]')) order by i.created_at) from public.inventory_sessions i),'[]'));
+ result:=jsonb_set(result,'{data,inventoryBaselines}',coalesce((select jsonb_agg(jsonb_build_object('productId',product_id,'quantity',quantity,'at',at)) from public.inventory_baselines),'[]'));
+ return result;
+end $$;
+
+do $$ declare t text;begin
+ foreach t in array array['legacy_product_units','legacy_movement_units','stock_receipts','inventory_sessions','inventory_lines','inventory_baselines'] loop
+  execute format('alter table public.%I enable row level security',t);
+  execute format('revoke all on public.%I from public,anon,authenticated',t);
+  execute format('create policy deny_direct_access on public.%I for all to anon,authenticated using(false) with check(false)',t);
+  execute format('create trigger audit_change after insert or update on public.%I for each row execute function public.capture_audit()',t);
+  if t='inventory_baselines' then execute format('create trigger no_deletion before delete on public.%I for each row execute function public.forbid_mutation()',t);
+  else execute format('create trigger immutable_entry before update or delete on public.%I for each row execute function public.forbid_mutation()',t);end if;
+ end loop;
+end $$;
+revoke all on function public.prepare_command(uuid,jsonb),public.finish_command(uuid,jsonb),public.apply_command(uuid,jsonb),public.get_snapshot(),public.bottles(bigint,bigint,integer),public.stock_parts(bigint,integer),public.inventory_sold(bigint,bigint,bigint),public.stock_value(bigint,bigint) from public,anon,authenticated;
+grant execute on function public.apply_command(uuid,jsonb),public.get_snapshot(),public.bottles(bigint,bigint,integer),public.stock_parts(bigint,integer),public.inventory_sold(bigint,bigint,bigint),public.stock_value(bigint,bigint) to authenticated;
+notify pgrst,'reload schema';
+$migration_0008$;
+    raise notice '202612070008_products_bottles_inventory.sql : installee.';
+  end if;
+end $etape_0008$;
+
+-- 202612070009_sales_statistics.sql
+do $etape_0009$
+declare installed boolean[] := array[
+    to_regclass('public.product_sales_daily') is not null,
+    to_regprocedure('public.product_gain(bigint,bigint,bigint)') is not null,
+    to_regprocedure('public.sales_statistics(date,date,text)') is not null
+  ];
+begin
+  if (select bool_and(value) from unnest(installed) as checks(value)) then
+    raise notice '202612070009_sales_statistics.sql : deja installee, donnees conservees.';
+  elsif exists(select 1 from unnest(installed) as checks(value) where value) then
+    raise exception 'Etat incomplet pour 202612070009_sales_statistics.sql. Transaction annulee : verifier le schema avant de reprendre.';
+  else
+    execute $migration_0009$
+create function public.product_gain(p_quantity bigint,p_cost bigint,p_price bigint) returns bigint
+language sql immutable set search_path=public,pg_temp as $$ select (p_price-p_cost)*p_quantity $$;
+-- Actual revenue uses the saved case price when a whole case was sold.
+create view public.product_sales_daily with (security_barrier=true) as
+select s.date,l.product_id,p.family,sum(l.sold)::bigint as bottles,
+ sum(coalesce(l.sale_amount,l.sold*l.price))::bigint as sales,
+ sum(coalesce(l.sale_amount,l.sold*l.price)-l.sold*l.cost)::bigint as gain
+from public.daily_sheets s join public.sale_lines l on l.sheet_id=s.id join public.products p on p.id=l.product_id
+where s.status='validated' group by s.date,l.product_id,p.family;
+revoke all on public.product_sales_daily from public,anon,authenticated;
+create function public.sales_statistics(p_from date,p_to date,p_family text default null) returns jsonb
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare result jsonb;
+begin
+ perform public.require_secure_session(false);
+ if not exists(select 1 from public.profiles where id=auth.uid() and role='admin') then raise exception 'Action réservée à l’administrateur.';end if;
+ if p_from is null or p_to is null or p_to<p_from or p_to-p_from>365 or (p_family is not null and p_family not in ('sobebra','other')) then raise exception 'Période ou famille invalide.';end if;
+ select coalesce(jsonb_agg(to_jsonb(r) order by r.units desc,r.sales desc,r.name),'[]') into result from (
+  select p.id,p.name,p.family,coalesce(sum(d.bottles),0)::bigint units,coalesce(sum(d.sales),0)::bigint sales,coalesce(sum(d.gain),0)::bigint gain
+  from public.products p left join public.product_sales_daily d on d.product_id=p.id and d.date between p_from and p_to
+  where p_family is null or p.family=p_family group by p.id
+ ) r;
+ return jsonb_build_object('products',result,'units',(select coalesce(sum((x->>'units')::bigint),0) from jsonb_array_elements(result) x),
+ 'gain',(select coalesce(sum((x->>'gain')::bigint),0) from jsonb_array_elements(result) x),
+ 'undetailedSheets',(select count(*) from public.daily_sheets where status='validated' and entry_mode='amount' and date between p_from and p_to));
+end $$;
+-- Daily closure must reconcile saved case-sale amounts, including case discounts.
+do $$ declare definition text;begin
+ select pg_get_functiondef('public.apply_command_legacy_v2(uuid,jsonb)'::regprocedure) into definition;
+ definition:=replace(definition,'sum((case when s.shortage_basis=''received'' then l.received else l.sold end)*l.price)',
+ 'sum(case when s.shortage_basis=''received'' then l.received*l.price else coalesce(l.sale_amount,l.sold*l.price) end)');
+ execute definition;
+end $$;
+revoke all on function public.product_gain(bigint,bigint,bigint),public.sales_statistics(date,date,text) from public,anon,authenticated;
+grant execute on function public.product_gain(bigint,bigint,bigint),public.sales_statistics(date,date,text) to authenticated;
+notify pgrst,'reload schema';
+$migration_0009$;
+    raise notice '202612070009_sales_statistics.sql : installee.';
+  end if;
+end $etape_0009$;
+
+-- 202612070010_punishments.sql
+do $etape_0010$
+declare installed boolean[] := array[
+    to_regclass('public.punishments') is not null,
+    to_regprocedure('public.guard_punishment()') is not null,
+    to_regprocedure('public.apply_command_stock_v4(uuid,jsonb)') is not null,
+    to_regprocedure('public.get_snapshot_stock_v4()') is not null
+  ];
+begin
+  if (select bool_and(value) from unnest(installed) as checks(value)) then
+    raise notice '202612070010_punishments.sql : deja installee, donnees conservees.';
+  elsif exists(select 1 from unnest(installed) as checks(value) where value) then
+    raise exception 'Etat incomplet pour 202612070010_punishments.sql. Transaction annulee : verifier le schema avant de reprendre.';
+  else
+    execute $migration_0010$
+select pg_advisory_xact_lock(763412001);
+create table public.punishments (
+ id uuid primary key,employee_id uuid not null references public.employees(id) on delete restrict,date date not null,
+ kind text not null check(kind in ('warning','fine','suspension')),reason text not null check(length(trim(reason))>=3),
+ amount bigint not null check(amount between 0 and 1000000000),month text not null check(month~'^\d{4}-(0[1-9]|1[0-2])$'),starts_on date,ends_on date,
+ status text not null default 'proposed' check(status in ('proposed','validated','cancelled')),
+ author uuid not null references public.profiles(id) on delete restrict,created_at timestamptz not null default clock_timestamp(),
+ validated_by uuid references public.profiles(id) on delete restrict,validated_at timestamptz,
+ cancellation_reason text,cancelled_by uuid references public.profiles(id) on delete restrict,cancelled_at timestamptz,
+ debt_id uuid unique references public.debts(id) on delete restrict,
+ check((kind='fine' and amount>0) or (kind<>'fine' and amount=0)),
+ check(kind<>'suspension' or (starts_on is not null and ends_on>=starts_on and ends_on-starts_on<366)),
+ check(status<>'cancelled' or length(trim(cancellation_reason))>=5)
+);
+create index punishments_employee_idx on public.punishments(employee_id,month,status);
+create function public.guard_punishment() returns trigger language plpgsql set search_path=public,pg_temp as $$
+begin
+ if (to_jsonb(old)-array['status','validated_by','validated_at','cancellation_reason','cancelled_by','cancelled_at','debt_id']) is distinct from
+    (to_jsonb(new)-array['status','validated_by','validated_at','cancellation_reason','cancelled_by','cancelled_at','debt_id']) or
+    not ((old.status='proposed' and new.status='validated' and new.validated_by is not null and new.validated_at is not null) or
+         (old.status in ('proposed','validated') and new.status='cancelled' and length(trim(new.cancellation_reason))>=5)) then raise exception 'Punition : seule une validation ou annulation motivée est autorisée.';end if;
+ return new;
+end $$;
+create trigger guard_update before update on public.punishments for each row execute function public.guard_punishment();
+create trigger no_deletion before delete on public.punishments for each row execute function public.forbid_mutation();
+create trigger audit_change after insert or update on public.punishments for each row execute function public.capture_audit();
+alter table public.punishments enable row level security;
+revoke all on public.punishments from public,anon,authenticated;
+create policy deny_direct_access on public.punishments for all to anon,authenticated using(false) with check(false);
+
+alter function public.apply_command(uuid,jsonb) rename to apply_command_stock_v4;
+revoke all on function public.apply_command_stock_v4(uuid,jsonb) from public,anon,authenticated;
+create function public.apply_command(p_id uuid,p_command jsonb) returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare p jsonb:=p_command->'payload';action text:=p_command->>'type';actor public.profiles%rowtype;pun public.punishments%rowtype;debt_v public.debts%rowtype;debt_id_v uuid;
+begin
+ if action not in ('punishment.propose','punishment.validate','punishment.cancel') then return public.apply_command_stock_v4(p_id,p_command);end if;
+ if public.prepare_command(p_id,p_command) then return jsonb_build_object('ok',true,'replayed',true);end if;
+ select * into strict actor from public.profiles where id=auth.uid();
+ if action<>'punishment.propose' and actor.role<>'admin' then raise exception 'Action réservée à l’administrateur.';end if;
+ if action='punishment.propose' then
+  insert into public.punishments(id,employee_id,date,kind,reason,amount,month,starts_on,ends_on,author)
+  values((p->>'id')::uuid,(p->>'employeeId')::uuid,public.valid_date(p->>'date'),p->>'kind',trim(p->>'reason'),public.nat(p,'amount'),p->>'month',nullif(p->>'startsOn','')::date,nullif(p->>'endsOn','')::date,actor.id);
+ else
+  select * into pun from public.punishments where id=(p->>'id')::uuid for update;if not found then raise exception 'Punition introuvable.';end if;
+  if action='punishment.validate' then
+   if pun.status<>'proposed' then raise exception 'Punition déjà traitée.';end if;
+   if pun.kind='fine' then
+    debt_id_v:=gen_random_uuid();insert into public.debts(id,employee_id,date,kind,amount,balance,note) values(debt_id_v,pun.employee_id,(pun.month||'-01')::date,'other',pun.amount,pun.amount,'Amende validée : '||pun.reason);
+   end if;
+   update public.punishments set status='validated',validated_by=actor.id,validated_at=clock_timestamp(),debt_id=debt_id_v where id=pun.id;
+  else
+   if pun.status='cancelled' or length(trim(coalesce(p->>'reason','')))<5 then raise exception 'Annulation déjà faite ou motif insuffisant.';end if;
+   if pun.debt_id is not null then
+    select * into strict debt_v from public.debts where id=pun.debt_id for update;
+    if debt_v.balance>0 then insert into public.settlements(debt_id,amount,date,method,note) values(debt_v.id,debt_v.balance,public.local_day(),'reversal',trim(p->>'reason'));update public.debts set balance=0 where id=debt_v.id;end if;
+   end if;
+   update public.punishments set status='cancelled',cancelled_by=actor.id,cancelled_at=clock_timestamp(),cancellation_reason=trim(p->>'reason') where id=pun.id;
+  end if;
+ end if;
+ return public.finish_command(p_id,p_command);
+end $$;
+alter function public.get_snapshot() rename to get_snapshot_stock_v4;
+revoke all on function public.get_snapshot_stock_v4() from public,anon,authenticated;
+create function public.get_snapshot() returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare result jsonb;begin
+ result:=public.get_snapshot_stock_v4();
+ result:=jsonb_set(result,'{data,punishments}',coalesce((select jsonb_agg(jsonb_build_object('id',id,'employeeId',employee_id,'date',date,'kind',kind,'reason',reason,'amount',amount,'month',month,'startsOn',starts_on,'endsOn',ends_on,'status',status,'author',author,'createdAt',created_at,'validatedBy',validated_by,'validatedAt',validated_at,'cancelledBy',cancelled_by,'cancelledAt',cancelled_at,'cancellationReason',cancellation_reason,'debtId',debt_id) order by created_at) from public.punishments),'[]'));
+ return result;
+end $$;
+revoke all on function public.guard_punishment(),public.apply_command(uuid,jsonb),public.get_snapshot() from public,anon,authenticated;
+grant execute on function public.apply_command(uuid,jsonb),public.get_snapshot() to authenticated;
+notify pgrst,'reload schema';
+$migration_0010$;
+    raise notice '202612070010_punishments.sql : installee.';
+  end if;
+end $etape_0010$;
+
+-- 202612070011_pay_periods_and_payslips.sql
+do $etape_0011$
+declare installed boolean[] := array[
+    to_regclass('public.unpaid_absences') is not null,
+    to_regclass('public.pay_periods') is not null,
+    to_regclass('public.pay_reservations') is not null,
+    to_regclass('public.debt_recoveries') is not null,
+    to_regclass('public.pay_adjustments') is not null,
+    to_regclass('public.pay_adjustment_allocations') is not null,
+    to_regclass('public.salary_payments') is not null,
+    to_regclass('public.payslips') is not null,
+    to_regclass('public.pay_corrections') is not null,
+    to_regclass('public.payslip_numbers') is not null,
+    to_regprocedure('public.next_pay_month(uuid,text)') is not null,
+    to_regprocedure('public.period_salary(bigint,date,date,boolean,integer)') is not null,
+    to_regprocedure('public.payroll_net(bigint,bigint,bigint,integer,bigint)') is not null,
+    to_regprocedure('public.pay_period_json(uuid)') is not null,
+    to_regprocedure('public.effective_pay_net(uuid)') is not null,
+    to_regprocedure('public.make_payslip(uuid,text)') is not null,
+    to_regprocedure('public.settle_pay_reservations(uuid)') is not null,
+    to_regprocedure('public.guard_pay_period()') is not null,
+    to_regprocedure('public.apply_command_punishments_v4(uuid,jsonb)') is not null,
+    to_regprocedure('public.get_snapshot_punishments_v4()') is not null,
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.bar_settings') and attname='payment_delay_days' and not attisdropped),
+    exists(select 1 from pg_attribute where attrelid=to_regclass('public.employees') and attname='payment_delay_days' and not attisdropped)
+  ];
+begin
+  if (select bool_and(value) from unnest(installed) as checks(value)) then
+    raise notice '202612070011_pay_periods_and_payslips.sql : deja installee, donnees conservees.';
+  elsif exists(select 1 from unnest(installed) as checks(value) where value) then
+    raise exception 'Etat incomplet pour 202612070011_pay_periods_and_payslips.sql. Transaction annulee : verifier le schema avant de reprendre.';
+  else
+    execute $migration_0011$
+select pg_advisory_xact_lock(763412001);
+alter table public.bar_settings add column payment_delay_days integer not null default 5 check(payment_delay_days between 0 and 90);
+alter table public.employees add column payment_delay_days integer check(payment_delay_days between 0 and 90);
+create table public.unpaid_absences (
+ id uuid primary key,employee_id uuid not null references public.employees(id) on delete restrict,
+ starts_on date not null,ends_on date not null,reason text not null check(length(trim(reason))>=3),
+ created_by uuid not null references public.profiles(id) on delete restrict,created_at timestamptz not null default clock_timestamp(),check(ends_on>=starts_on and ends_on-starts_on<366)
+);
+create table public.pay_periods (
+ id uuid primary key,employee_id uuid not null references public.employees(id) on delete restrict,month text not null check(month~'^\d{4}-(0[1-9]|1[0-2])$'),
+ starts_on date not null,ends_on date not null,scheduled_on date not null,delay_days integer not null check(delay_days between 0 and 90),
+ status text not null default 'open' check(status in ('open','closed')),monthly_salary bigint not null check(monthly_salary>0),
+ base bigint not null default 0,bonus bigint not null default 0,days_worked integer not null default 0,unpaid_days integer not null default 0,suspension_days integer not null default 0,
+ deductions bigint not null default 0,adjustments bigint not null default 0,net bigint not null default 0 check(net>=0),closed_at timestamptz,
+ created_by uuid not null references public.profiles(id) on delete restrict,created_at timestamptz not null default clock_timestamp(),
+ unique(employee_id,month),check(ends_on>=starts_on),check(scheduled_on=ends_on+delay_days),check(deductions between 0 and base)
+);
+create table public.pay_reservations (
+ period_id uuid not null references public.pay_periods(id) on delete restrict,debt_id uuid not null references public.debts(id) on delete restrict,
+ amount bigint not null check(amount>0),repaid_externally bigint not null default 0,settled bigint not null default 0,recovered_after_payment bigint not null default 0,
+ primary key(period_id,debt_id),check(repaid_externally>=0 and settled>=0 and repaid_externally+settled<=amount),check(recovered_after_payment between 0 and settled)
+);
+create index pay_reservations_debt_idx on public.pay_reservations(debt_id);
+create table public.debt_recoveries (
+ id uuid primary key default gen_random_uuid(),debt_id uuid not null references public.debts(id) on delete restrict,
+ period_id uuid not null references public.pay_periods(id) on delete restrict,amount bigint not null check(amount>0),
+ date date not null,method text not null check(method in ('cash','momo')),note text not null,created_at timestamptz not null default clock_timestamp(),created_by uuid not null references public.profiles(id) on delete restrict
+);
+create table public.pay_adjustments (
+ id uuid primary key default gen_random_uuid(),employee_id uuid not null references public.employees(id) on delete restrict,
+ month text not null check(month~'^\d{4}-(0[1-9]|1[0-2])$'),amount bigint not null check(amount<>0),reason text not null,
+ source_id uuid not null,origin_period_id uuid references public.pay_periods(id) on delete restrict,created_at timestamptz not null default clock_timestamp(),
+ unique(source_id,origin_period_id)
+);
+create table public.pay_adjustment_allocations (
+ adjustment_id uuid primary key references public.pay_adjustments(id) on delete restrict,period_id uuid not null references public.pay_periods(id) on delete restrict
+);
+create table public.salary_payments (
+ id uuid primary key,period_id uuid not null references public.pay_periods(id) on delete restrict,amount bigint not null check(amount>0),
+ date date not null,method text not null check(method in ('cash','momo')),author uuid not null references public.profiles(id) on delete restrict,
+ created_at timestamptz not null default clock_timestamp()
+);
+create index salary_payments_period_idx on public.salary_payments(period_id);
+create table public.payslips (
+ id uuid primary key default gen_random_uuid(),number text not null unique,period_id uuid not null references public.pay_periods(id) on delete restrict,
+ previous_slip_id uuid unique references public.payslips(id) on delete restrict,reason text not null,snapshot jsonb not null,
+ created_at timestamptz not null default clock_timestamp(),created_by uuid not null references public.profiles(id) on delete restrict
+);
+create index payslips_period_idx on public.payslips(period_id,created_at);
+create sequence public.payslip_numbers;
+revoke all on sequence public.payslip_numbers from public,anon,authenticated;
+create table public.pay_corrections (
+ id uuid primary key default gen_random_uuid(),period_id uuid not null references public.pay_periods(id) on delete restrict,
+ previous_slip_id uuid not null references public.payslips(id) on delete restrict,reversal_amount bigint not null,replacement_amount bigint not null check(replacement_amount>=0),
+ reason text not null check(length(trim(reason))>=5),created_at timestamptz not null default clock_timestamp(),created_by uuid not null references public.profiles(id) on delete restrict
+);
+
+create function public.next_pay_month(p_employee uuid,p_after text) returns text language sql stable security definer set search_path=public,pg_temp as $$
+ select to_char(greatest((p_after||'-01')::date+interval '1 month',coalesce((select max((month||'-01')::date)+interval '1 month' from public.pay_periods where employee_id=p_employee and status='closed'),(p_after||'-01')::date+interval '1 month')),'YYYY-MM')
+$$;
+create function public.period_salary(p_monthly bigint,p_from date,p_to date,p_full_month boolean,p_unpaid integer default 0) returns bigint
+language plpgsql immutable set search_path=public,pg_temp as $$
+declare days integer;begin
+ if p_monthly is null or p_monthly<0 or p_from is null or p_to is null or p_to<p_from or p_unpaid is null or p_unpaid<0 then raise exception 'Période ou salaire invalide.';end if;
+ days:=greatest(0,p_to-p_from+1-p_unpaid);
+ return greatest(0,least(p_monthly,case when p_full_month then p_monthly-(p_monthly*p_unpaid+29)/30 else p_monthly*days/30 end));
+end $$;
+create function public.payroll_net(p_base bigint,p_bonus bigint,p_debts bigint,p_cap integer,p_adjustment bigint default 0) returns jsonb
+language plpgsql immutable set search_path=public,pg_temp as $$
+declare deduction bigint;begin
+ if least(p_base,p_bonus,p_debts)<0 or p_cap not between 0 and 100 then raise exception 'Salaire ou retenue invalide.';end if;
+ deduction:=least(p_debts,p_base*p_cap/100);
+ return jsonb_build_object('deductions',deduction,'net',greatest(0,p_base+p_bonus-deduction+p_adjustment));
+end $$;
+create function public.pay_period_json(p_id uuid) returns jsonb language sql stable security definer set search_path=public,pg_temp as $$
+ select jsonb_build_object('id',p.id,'employeeId',p.employee_id,'month',p.month,'startsOn',p.starts_on,'endsOn',p.ends_on,'scheduledOn',p.scheduled_on,'delayDays',p.delay_days,'status',p.status,
+ 'monthlySalary',p.monthly_salary,'base',p.base,'bonus',p.bonus,'daysWorked',p.days_worked,'unpaidDays',p.unpaid_days,'suspensionDays',p.suspension_days,'deductions',p.deductions,'adjustments',p.adjustments,'net',p.net,'closedAt',p.closed_at,
+ 'reservations',coalesce((select jsonb_agg(jsonb_build_object('debtId',r.debt_id,'amount',r.amount,'repaidExternally',r.repaid_externally,'settled',r.settled,'recoveredAfterPayment',r.recovered_after_payment,'kind',case when exists(select 1 from public.punishments where debt_id=r.debt_id) then 'fine' else d.kind end,'note',d.note) order by d.date,d.id) from public.pay_reservations r join public.debts d on d.id=r.debt_id where r.period_id=p.id),'[]'),
+ 'adjustmentIds',coalesce((select jsonb_agg(adjustment_id) from public.pay_adjustment_allocations where period_id=p.id),'[]')) from public.pay_periods p where p.id=p_id
+$$;
+create function public.effective_pay_net(p_id uuid) returns bigint language sql stable security definer set search_path=public,pg_temp as $$
+ select coalesce((select replacement_amount from public.pay_corrections where period_id=p_id order by created_at desc,id desc limit 1),(select net from public.pay_periods where id=p_id))
+$$;
+create function public.make_payslip(p_id uuid,p_reason text) returns void language plpgsql security definer set search_path=public,pg_temp as $$
+declare period public.pay_periods%rowtype;previous uuid;paid bigint;actual date;net_v bigint;content jsonb;begin
+ select * into strict period from public.pay_periods where id=p_id;
+ select id into previous from public.payslips where period_id=p_id order by created_at desc,id desc limit 1;
+ select coalesce(sum(amount),0),max(date) into paid,actual from public.salary_payments where period_id=p_id;
+ net_v:=public.effective_pay_net(p_id);
+ content:=jsonb_build_object('employee',(select jsonb_build_object('id',id,'name',name,'phone',phone,'sponsor',sponsor,'hiredOn',hired_on,'salary',period.monthly_salary,'status',status,'departedOn',departed_on,'color',color,'restDay',rest_day) from public.employees where id=period.employee_id),
+ 'organization',(select jsonb_build_object('barName',bar_name,'location',location) from public.bar_settings where id=1),
+ 'punishments',coalesce((select jsonb_agg(jsonb_build_object('id',id,'employeeId',employee_id,'date',date,'kind',kind,'reason',reason,'amount',amount,'month',month,'status',status,'author',author,'createdAt',created_at,'startsOn',starts_on,'endsOn',ends_on)) from public.punishments where employee_id=period.employee_id and status='validated' and (month=period.month or (kind='suspension' and starts_on<=period.ends_on and ends_on>=period.starts_on))),'[]'),
+ 'period',public.pay_period_json(p_id),'effectiveNet',net_v,'paid',paid,'remaining',greatest(0,net_v-paid),'actualPaidOn',actual,
+ 'payments',coalesce((select jsonb_agg(jsonb_build_object('id',id,'periodId',period_id,'amount',amount,'date',date,'method',method,'author',author) order by date,created_at) from public.salary_payments where period_id=p_id),'[]'),
+ 'sales',(select coalesce(sum(case when entry_mode='amount' then merchandise_value else (select sum(coalesce(l.sale_amount,l.sold*l.price)) from public.sale_lines l where l.sheet_id=s.id) end),0) from public.daily_sheets s where employee_id=period.employee_id and status='validated' and date between period.starts_on and period.ends_on),
+ 'cash',(select coalesce(sum(cash),0) from public.daily_sheets where employee_id=period.employee_id and status='validated' and date between period.starts_on and period.ends_on),
+ 'momo',(select coalesce(sum(momo),0) from public.daily_sheets where employee_id=period.employee_id and status='validated' and date between period.starts_on and period.ends_on),
+ 'debts',coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'employeeId',employee_id,'date',date,'kind',kind,'amount',amount,'balance',balance,'note',note)) from public.debts d where employee_id=period.employee_id and balance>0),'[]'),
+ 'paidHistory',coalesce((select jsonb_agg(to_jsonb(h) order by h.date desc) from (
+  select p.month as period,sum(s.amount)::bigint amount,max(s.date) date from public.pay_periods p join public.salary_payments s on s.period_id=p.id where p.employee_id=period.employee_id and p.id<>p_id group by p.id
+  union all select month,net,paid_on from public.payrolls where employee_id=period.employee_id
+ ) h),'[]'),
+ 'corrections',coalesce((select jsonb_agg(jsonb_build_object('id',id,'periodId',period_id,'previousSlipId',previous_slip_id,'reversalAmount',reversal_amount,'replacementAmount',replacement_amount,'reason',reason,'createdAt',created_at) order by created_at) from public.pay_corrections where period_id=p_id),'[]'),
+ 'adjustmentDetails',coalesce((select jsonb_agg(jsonb_build_object('id',a.id,'employeeId',employee_id,'month',month,'amount',amount,'reason',reason,'sourceId',source_id,'originPeriodId',origin_period_id)) from public.pay_adjustments a join public.pay_adjustment_allocations x on x.adjustment_id=a.id where x.period_id=p_id),'[]'));
+ insert into public.payslips(number,period_id,previous_slip_id,reason,snapshot,created_by)
+ values('PAIE-'||to_char(public.local_day(),'YYYY')||'-'||lpad(nextval('public.payslip_numbers')::text,7,'0'),p_id,previous,p_reason,content,auth.uid());
+end $$;
+create function public.settle_pay_reservations(p_id uuid) returns void language plpgsql security definer set search_path=public,pg_temp as $$
+declare r public.pay_reservations%rowtype;amount_v bigint;begin
+ for r in select * from public.pay_reservations where period_id=p_id order by debt_id for update loop
+  amount_v:=r.amount-r.repaid_externally-r.settled;
+  if amount_v>0 then
+   insert into public.settlements(debt_id,amount,date,method,note) values(r.debt_id,amount_v,public.local_day(),'payroll','Retenue de la période '||p_id);
+   update public.debts set balance=balance-amount_v where id=r.debt_id;
+   update public.pay_reservations set settled=settled+amount_v where period_id=p_id and debt_id=r.debt_id;
+  end if;
+ end loop;
+end $$;
+create function public.guard_pay_period() returns trigger language plpgsql set search_path=public,pg_temp as $$
+begin
+ if old.status='open' and new.status='open' and (to_jsonb(old)-array['ends_on','scheduled_on']) is not distinct from (to_jsonb(new)-array['ends_on','scheduled_on']) then return new;end if;
+ if old.status<>'open' or new.status<>'closed' or (to_jsonb(old)-array['status','base','bonus','days_worked','unpaid_days','suspension_days','deductions','adjustments','net','closed_at']) is distinct from (to_jsonb(new)-array['status','base','bonus','days_worked','unpaid_days','suspension_days','deductions','adjustments','net','closed_at']) then raise exception 'Période validée : créez une correction liée au bulletin.';end if;
+ return new;
+end $$;
+create trigger guard_update before update on public.pay_periods for each row execute function public.guard_pay_period();
+
+alter function public.apply_command(uuid,jsonb) rename to apply_command_punishments_v4;
+revoke all on function public.apply_command_punishments_v4(uuid,jsonb) from public,anon,authenticated;
+create function public.apply_command(p_id uuid,p_command jsonb) returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare p jsonb:=p_command->'payload';action text:=p_command->>'type';actor public.profiles%rowtype;emp public.employees%rowtype;period public.pay_periods%rowtype;
+ debt_v public.debts%rowtype;reservation public.pay_reservations%rowtype;pun public.punishments%rowtype;source_sheet public.daily_sheets%rowtype;
+ target uuid;month_v text;start_v date;end_v date;delay_v integer;absence_v integer;suspension_v integer;days_v integer;base_v bigint;deduction_v bigint:=0;adjustment_v bigint;available bigint;remaining_v bigint;paid_v bigint;net_v bigint;reserved_v bigint;external_v bigint;amount_v bigint;old_net bigint;recoverable_v bigint;normal_v bigint;recovery_v bigint;previous uuid;event_id uuid:=gen_random_uuid();
+begin
+ if action not in ('employee.pay-delay','absence.create','payroll.open','payroll.close','payroll.payment','payroll.correct','payroll.pay','settings.update','debt.settle','punishment.validate','punishment.cancel','employee.salary','employee.depart') then return public.apply_command_punishments_v4(p_id,p_command);end if;
+ if public.prepare_command(p_id,p_command) then return jsonb_build_object('ok',true,'replayed',true);end if;
+ select * into strict actor from public.profiles where id=auth.uid();
+ if action not in ('debt.settle','employee.depart') and actor.role<>'admin' then raise exception 'Action réservée à l’administrateur.';end if;
+ if action='payroll.pay' then raise exception 'Utilisez la période de paie et ses paiements partiels.';end if;
+ if action='settings.update' then
+  perform public.apply_command_punishments_v4(p_id,p_command);
+  update public.bar_settings set payment_delay_days=case when p ? 'paymentDelayDays' then public.nat(p,'paymentDelayDays',90) else payment_delay_days end where id=1;
+  return jsonb_build_object('ok',true,'replayed',false);
+ elsif action='employee.depart' then
+  start_v:=public.valid_date(p->>'date');
+  if exists(select 1 from public.pay_periods where employee_id=(p->>'id')::uuid and status='closed' and ends_on>start_v) then raise exception 'Ce départ affecte une paie validée : une régularisation est nécessaire.';end if;
+  if exists(select 1 from public.pay_periods where employee_id=(p->>'id')::uuid and status='open' and starts_on>start_v) then raise exception 'Le départ précède une période déjà ouverte.';end if;
+  perform public.apply_command_punishments_v4(p_id,p_command);
+  update public.pay_periods set ends_on=least(ends_on,start_v),scheduled_on=least(ends_on,start_v)+delay_days where employee_id=(p->>'id')::uuid and status='open';
+  return jsonb_build_object('ok',true,'replayed',false);
+ elsif action='employee.salary' then
+  if exists(select 1 from public.pay_periods where employee_id=(p->>'id')::uuid and status='open') then raise exception 'Clôturez les périodes ouvertes avant de modifier le salaire.';end if;
+  return public.apply_command_punishments_v4(p_id,p_command);
+ elsif action='employee.pay-delay' then
+  update public.employees set payment_delay_days=case when p->>'days' is null then null else public.nat(p,'days',90) end where id=(p->>'id')::uuid;
+  if not found then raise exception 'Serveuse introuvable.';end if;
+ elsif action='absence.create' then
+  start_v:=(p->>'startsOn')::date;end_v:=(p->>'endsOn')::date;
+  if exists(select 1 from public.pay_periods where employee_id=(p->>'employeeId')::uuid and status='closed' and starts_on<=end_v and ends_on>=start_v) then raise exception 'Période déjà clôturée : créez une correction de paie.';end if;
+  insert into public.unpaid_absences(id,employee_id,starts_on,ends_on,reason,created_by) values((p->>'id')::uuid,(p->>'employeeId')::uuid,start_v,end_v,trim(p->>'reason'),actor.id);
+ elsif action='payroll.open' then
+  month_v:=p->>'month';if month_v is null or month_v!~'^\d{4}-(0[1-9]|1[0-2])$' or month_v>to_char(public.local_day(),'YYYY-MM') then raise exception 'Mois invalide.';end if;
+  select * into emp from public.employees where id=(p->>'employeeId')::uuid;if not found or emp.salary<=0 then raise exception 'Définissez le salaire mensuel.';end if;
+  if exists(select 1 from public.payrolls where employee_id=emp.id and month=month_v) then raise exception 'Ce mois possède déjà un paiement historique.';end if;
+  start_v:=greatest((month_v||'-01')::date,emp.hired_on);end_v:=least(((month_v||'-01')::date+interval '1 month - 1 day')::date,coalesce(emp.departed_on,'infinity'::date));
+  if start_v>end_v then raise exception 'Aucun jour de contrat dans ce mois.';end if;
+  select coalesce(emp.payment_delay_days,payment_delay_days) into delay_v from public.bar_settings where id=1;
+  insert into public.pay_periods(id,employee_id,month,starts_on,ends_on,scheduled_on,delay_days,monthly_salary,created_by) values((p->>'id')::uuid,emp.id,month_v,start_v,end_v,end_v+delay_v,delay_v,emp.salary,actor.id);
+ elsif action='payroll.close' then
+  target:=(p->>'id')::uuid;select * into period from public.pay_periods where id=target for update;
+  if not found or period.status<>'open' then raise exception 'Période absente ou déjà clôturée.';end if;
+  if period.ends_on>=public.local_day() then raise exception 'La période travaillée doit être terminée avant clôture.';end if;
+  -- Unique calendar days prevent double deductions for overlapping absences/suspensions.
+  select count(*) filter(where absent or suspended),count(*) filter(where suspended) into absence_v,suspension_v from (
+   select exists(select 1 from public.unpaid_absences a where a.employee_id=period.employee_id and d::date between a.starts_on and a.ends_on) absent,
+   exists(select 1 from public.punishments u where u.employee_id=period.employee_id and u.kind='suspension' and u.status='validated' and d::date between u.starts_on and u.ends_on) suspended
+   from generate_series(period.starts_on::timestamp,period.ends_on::timestamp,interval '1 day') d
+  ) x;
+  days_v:=period.ends_on-period.starts_on+1-absence_v;
+  base_v:=public.period_salary(period.monthly_salary,period.starts_on,period.ends_on,period.starts_on=(period.month||'-01')::date and period.ends_on=((period.month||'-01')::date+interval '1 month - 1 day')::date,absence_v);
+  remaining_v:=base_v*(select deduction_cap from public.bar_settings where id=1)/100;
+  for debt_v in select * from public.debts where employee_id=period.employee_id and date<=period.ends_on and balance>0 order by date,id for update loop
+   select coalesce(sum(amount-repaid_externally-settled),0) into reserved_v from public.pay_reservations where debt_id=debt_v.id;
+   available:=least(greatest(0,debt_v.balance-reserved_v),remaining_v);exit when remaining_v=0;
+   if available>0 then insert into public.pay_reservations(period_id,debt_id,amount) values(target,debt_v.id,available);deduction_v:=deduction_v+available;remaining_v:=remaining_v-available;end if;
+  end loop;
+  insert into public.pay_adjustment_allocations select a.id,target from public.pay_adjustments a where a.employee_id=period.employee_id and a.month<=period.month and not exists(select 1 from public.pay_adjustment_allocations x where x.adjustment_id=a.id);
+  select coalesce(sum(a.amount),0) into adjustment_v from public.pay_adjustments a join public.pay_adjustment_allocations x on x.adjustment_id=a.id where x.period_id=target;
+  net_v:=greatest(0,base_v+public.nat(p,'bonus')-deduction_v+adjustment_v);
+  update public.pay_periods set status='closed',base=base_v,bonus=public.nat(p,'bonus'),days_worked=days_v,unpaid_days=absence_v,suspension_days=suspension_v,deductions=deduction_v,adjustments=adjustment_v,net=net_v,closed_at=clock_timestamp() where id=target;
+  if net_v=0 then perform public.settle_pay_reservations(target);end if;
+  perform public.make_payslip(target,'Validation de la période');
+ elsif action='payroll.payment' then
+  target:=(p->>'periodId')::uuid;select * into period from public.pay_periods where id=target for update;
+  if not found or period.status<>'closed' then raise exception 'Clôturez d’abord la période.';end if;
+  start_v:=public.valid_date(p->>'date');
+  if start_v<period.scheduled_on then raise exception 'Paiement prévu à partir du %.',period.scheduled_on;end if;
+  select coalesce(sum(amount),0) into paid_v from public.salary_payments where period_id=target;
+  amount_v:=public.nat(p,'amount');net_v:=public.effective_pay_net(target);
+  if amount_v=0 or amount_v>net_v-paid_v then raise exception 'Le versement dépasse le reste dû.';end if;
+  insert into public.salary_payments(id,period_id,amount,date,method,author) values((p->>'id')::uuid,target,amount_v,start_v,p->>'method',actor.id);
+  if paid_v+amount_v=net_v then perform public.settle_pay_reservations(target);end if;
+  perform public.make_payslip(target,'Paiement '||amount_v||' FCFA');
+ elsif action='payroll.correct' then
+  target:=(p->>'id')::uuid;select * into period from public.pay_periods where id=target for update;
+  if not found or period.status<>'closed' or length(trim(coalesce(p->>'reason','')))<5 then raise exception 'Période validée et motif détaillé obligatoires.';end if;
+  net_v:=public.nat(p,'net');select coalesce(sum(amount),0) into paid_v from public.salary_payments where period_id=target;
+  if net_v<paid_v then raise exception 'Le net corrigé ne peut pas être inférieur aux versements déjà effectués.';end if;
+  old_net:=public.effective_pay_net(target);select id into previous from public.payslips where period_id=target order by created_at desc,id desc limit 1;
+  insert into public.pay_corrections(period_id,previous_slip_id,reversal_amount,replacement_amount,reason,created_by) values(target,previous,-old_net,net_v,trim(p->>'reason'),actor.id);
+  if net_v=paid_v then perform public.settle_pay_reservations(target);end if;
+  perform public.make_payslip(target,trim(p->>'reason'));
+ elsif action='debt.settle' then
+  select * into debt_v from public.debts where id=(p->>'id')::uuid for update;if not found then raise exception 'Dette introuvable.';end if;
+  select * into source_sheet from public.daily_sheets where id=debt_v.sheet_id;
+  if source_sheet.manager_id is not null and actor.role='manager' and source_sheet.manager_id<>actor.id then raise exception 'Cette dette appartient à un autre compte gérant.';end if;
+  amount_v:=public.nat(p,'amount');start_v:=public.valid_date(p->>'date');
+  select coalesce(sum(amount-repaid_externally-settled),0),coalesce(sum(settled-recovered_after_payment),0) into reserved_v,recoverable_v from public.pay_reservations where debt_id=debt_v.id;
+  if amount_v=0 or amount_v>debt_v.balance+recoverable_v or start_v<debt_v.date or coalesce(p->>'method','') not in ('cash','momo') then raise exception 'Montant, date ou mode de remboursement invalide.';end if;
+  normal_v:=least(amount_v,debt_v.balance);recovery_v:=amount_v-normal_v;
+  external_v:=greatest(0,normal_v-greatest(0,debt_v.balance-reserved_v));
+  if normal_v>0 then insert into public.settlements(debt_id,amount,date,method,note) values(debt_v.id,normal_v,start_v,p->>'method',coalesce(p->>'note',''));update public.debts set balance=balance-normal_v where id=debt_v.id;end if;
+  if source_sheet.manager_id is not null then insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,cash_delta,momo_delta,employee_debt,note,created_by) values(source_sheet.manager_id,start_v,'repayment',0,case when p->>'method'='cash' then amount_v else 0 end,case when p->>'method'='momo' then amount_v else 0 end,-normal_v,'Remboursement : '||debt_v.note,actor.id);end if;
+  for reservation in select * from public.pay_reservations where debt_id=debt_v.id and amount>repaid_externally+settled order by period_id for update loop
+   exit when external_v=0;available:=least(external_v,reservation.amount-reservation.repaid_externally-reservation.settled);
+   select * into strict period from public.pay_periods where id=reservation.period_id;
+   update public.pay_reservations set repaid_externally=repaid_externally+available where period_id=reservation.period_id and debt_id=debt_v.id;
+   insert into public.pay_adjustments(employee_id,month,amount,reason,source_id,origin_period_id) values(debt_v.employee_id,public.next_pay_month(debt_v.employee_id,period.month),available,'Dette remboursée après clôture : '||debt_v.note,p_id,period.id);
+   external_v:=external_v-available;
+  end loop;
+  for reservation in select * from public.pay_reservations where debt_id=debt_v.id and settled>recovered_after_payment order by period_id for update loop
+   exit when recovery_v=0;available:=least(recovery_v,reservation.settled-reservation.recovered_after_payment);select * into strict period from public.pay_periods where id=reservation.period_id;
+   update public.pay_reservations set recovered_after_payment=recovered_after_payment+available where period_id=period.id and debt_id=debt_v.id;
+   insert into public.debt_recoveries(debt_id,period_id,amount,date,method,note,created_by) values(debt_v.id,period.id,available,start_v,p->>'method',coalesce(p->>'note',''),actor.id);
+   insert into public.pay_adjustments(employee_id,month,amount,reason,source_id,origin_period_id) values(debt_v.employee_id,public.next_pay_month(debt_v.employee_id,period.month),available,'Remboursement après retenue sur salaire : '||debt_v.note,p_id,period.id);
+   recovery_v:=recovery_v-available;
+  end loop;
+ elsif action='punishment.validate' then
+  select * into pun from public.punishments where id=(p->>'id')::uuid;
+  if exists(select 1 from public.pay_periods where employee_id=pun.employee_id and status='closed' and ((pun.kind='suspension' and starts_on<=pun.ends_on and ends_on>=pun.starts_on) or month=pun.month)) then raise exception 'Période déjà clôturée : choisissez une période ouverte ou créez une correction de paie.';end if;
+  return public.apply_command_punishments_v4(p_id,p_command);
+ elsif action='punishment.cancel' then
+  select * into pun from public.punishments where id=(p->>'id')::uuid;
+  -- A fine already held or paid is restored through a following-period adjustment.
+  if pun.debt_id is not null then
+   for reservation in select * from public.pay_reservations where debt_id=pun.debt_id loop
+    select * into strict period from public.pay_periods where id=reservation.period_id;
+    available:=reservation.amount-reservation.repaid_externally-reservation.recovered_after_payment;
+    if available>0 then insert into public.pay_adjustments(employee_id,month,amount,reason,source_id,origin_period_id) values(pun.employee_id,public.next_pay_month(pun.employee_id,period.month),available,'Amende annulée : '||pun.reason,event_id,period.id);end if;
+    update public.pay_reservations set repaid_externally=amount-settled,recovered_after_payment=settled where period_id=reservation.period_id and debt_id=pun.debt_id;
+   end loop;
+  elsif pun.kind='suspension' and pun.status='validated' then
+   for period in select * from public.pay_periods where employee_id=pun.employee_id and status='closed' and starts_on<=pun.ends_on and ends_on>=pun.starts_on loop
+    select count(*) filter(where absent or suspended),count(*) filter(where absent or other_suspended) into absence_v,suspension_v from (
+     select exists(select 1 from public.unpaid_absences a where a.employee_id=pun.employee_id and d::date between a.starts_on and a.ends_on) absent,
+      exists(select 1 from public.punishments u where u.employee_id=pun.employee_id and u.kind='suspension' and u.status='validated' and d::date between u.starts_on and u.ends_on) suspended,
+      exists(select 1 from public.punishments u where u.employee_id=pun.employee_id and u.id<>pun.id and u.kind='suspension' and u.status='validated' and d::date between u.starts_on and u.ends_on) other_suspended
+     from generate_series(period.starts_on::timestamp,period.ends_on::timestamp,interval '1 day') d
+    ) x;
+    base_v:=public.period_salary(period.monthly_salary,period.starts_on,period.ends_on,period.starts_on=(period.month||'-01')::date and period.ends_on=((period.month||'-01')::date+interval '1 month - 1 day')::date,absence_v);
+    available:=public.period_salary(period.monthly_salary,period.starts_on,period.ends_on,period.starts_on=(period.month||'-01')::date and period.ends_on=((period.month||'-01')::date+interval '1 month - 1 day')::date,suspension_v)-base_v;
+    if available>0 then insert into public.pay_adjustments(employee_id,month,amount,reason,source_id,origin_period_id) values(pun.employee_id,public.next_pay_month(pun.employee_id,period.month),available,'Mise à pied annulée : '||pun.reason,event_id,period.id);end if;
+   end loop;
+  end if;
+  return public.apply_command_punishments_v4(p_id,p_command);
+ end if;
+ return public.finish_command(p_id,p_command);
+end $$;
+
+alter function public.get_snapshot() rename to get_snapshot_punishments_v4;
+revoke all on function public.get_snapshot_punishments_v4() from public,anon,authenticated;
+create function public.get_snapshot() returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare result jsonb;begin
+ result:=public.get_snapshot_punishments_v4();
+ result:=jsonb_set(result,'{data,settings,paymentDelayDays}',to_jsonb((select payment_delay_days from public.bar_settings where id=1)));
+ result:=jsonb_set(result,'{data,employees}',coalesce((select jsonb_agg(item||jsonb_build_object('paymentDelayDays',e.payment_delay_days)) from jsonb_array_elements(result#>'{data,employees}') item join public.employees e on e.id=(item->>'id')::uuid),'[]'));
+ result:=jsonb_set(result,'{data,absences}',coalesce((select jsonb_agg(jsonb_build_object('id',id,'employeeId',employee_id,'startsOn',starts_on,'endsOn',ends_on,'reason',reason)) from public.unpaid_absences),'[]'));
+ result:=jsonb_set(result,'{data,payPeriods}',coalesce((select jsonb_agg(public.pay_period_json(id) order by month,id) from public.pay_periods),'[]'));
+ result:=jsonb_set(result,'{data,salaryPayments}',coalesce((select jsonb_agg(jsonb_build_object('id',id,'periodId',period_id,'amount',amount,'date',date,'method',method,'author',author) order by created_at) from public.salary_payments),'[]'));
+ result:=jsonb_set(result,'{data,debtRecoveries}',coalesce((select jsonb_agg(jsonb_build_object('id',id,'debtId',debt_id,'periodId',period_id,'amount',amount,'date',date,'method',method,'note',note) order by created_at) from public.debt_recoveries),'[]'));
+ result:=jsonb_set(result,'{data,payAdjustments}',coalesce((select jsonb_agg(jsonb_build_object('id',id,'employeeId',employee_id,'month',month,'amount',amount,'reason',reason,'sourceId',source_id,'originPeriodId',origin_period_id)) from public.pay_adjustments),'[]'));
+ result:=jsonb_set(result,'{data,payCorrections}',coalesce((select jsonb_agg(jsonb_build_object('id',id,'periodId',period_id,'previousSlipId',previous_slip_id,'reversalAmount',reversal_amount,'replacementAmount',replacement_amount,'reason',reason,'createdAt',created_at) order by created_at) from public.pay_corrections),'[]'));
+ result:=jsonb_set(result,'{data,payslips}',coalesce((select jsonb_agg(jsonb_build_object('id',id,'number',number,'periodId',period_id,'previousSlipId',previous_slip_id,'reason',reason,'createdAt',created_at,'snapshot',snapshot) order by created_at) from public.payslips),'[]'));
+ return result;
+end $$;
+
+do $$ declare t text;begin
+ foreach t in array array['unpaid_absences','pay_periods','pay_reservations','pay_adjustments','pay_adjustment_allocations','salary_payments','payslips','pay_corrections','debt_recoveries'] loop
+  execute format('alter table public.%I enable row level security',t);
+  execute format('revoke all on public.%I from public,anon,authenticated',t);
+  execute format('create policy deny_direct_access on public.%I for all to anon,authenticated using(false) with check(false)',t);
+  execute format('create trigger audit_change after insert or update on public.%I for each row execute function public.capture_audit()',t);
+  if t in ('pay_periods','pay_reservations') then execute format('create trigger no_deletion before delete on public.%I for each row execute function public.forbid_mutation()',t);
+  else execute format('create trigger immutable_entry before update or delete on public.%I for each row execute function public.forbid_mutation()',t);end if;
+ end loop;
+end $$;
+revoke all on function public.next_pay_month(uuid,text),public.period_salary(bigint,date,date,boolean,integer),public.payroll_net(bigint,bigint,bigint,integer,bigint),public.pay_period_json(uuid),public.effective_pay_net(uuid),public.make_payslip(uuid,text),public.settle_pay_reservations(uuid),public.guard_pay_period(),public.apply_command(uuid,jsonb),public.get_snapshot() from public,anon,authenticated;
+grant execute on function public.apply_command(uuid,jsonb),public.get_snapshot(),public.period_salary(bigint,date,date,boolean,integer),public.payroll_net(bigint,bigint,bigint,integer,bigint) to authenticated;
+notify pgrst,'reload schema';
+$migration_0011$;
+    raise notice '202612070011_pay_periods_and_payslips.sql : installee.';
+  end if;
+end $etape_0011$;
+
+-- 202612070012_stock_corrections.sql
+do $etape_0012$
+declare installed boolean[] := array[
+    to_regclass('public.stock_reversals') is not null,
+    to_regclass('public.inventory_sales_daily') is not null,
+    to_regprocedure('public.inventory_statistics(date,date,text)') is not null,
+    to_regprocedure('public.apply_command_payroll_v4(uuid,jsonb)') is not null,
+    to_regprocedure('public.get_snapshot_payroll_v4()') is not null
+  ];
+begin
+  if (select bool_and(value) from unnest(installed) as checks(value)) then
+    raise notice '202612070012_stock_corrections.sql : deja installee, donnees conservees.';
+  elsif exists(select 1 from unnest(installed) as checks(value) where value) then
+    raise exception 'Etat incomplet pour 202612070012_stock_corrections.sql. Transaction annulee : verifier le schema avant de reprendre.';
+  else
+    execute $migration_0012$
+create table public.stock_reversals (
+ id uuid primary key default gen_random_uuid(),receipt_id uuid unique references public.stock_receipts(id) on delete restrict,
+ inventory_id uuid unique references public.inventory_sessions(id) on delete restrict,reason text not null check(length(trim(reason))>=5),
+ date date not null default public.local_day(),created_at timestamptz not null default clock_timestamp(),created_by uuid not null references public.profiles(id) on delete restrict,
+ check((receipt_id is null)<>(inventory_id is null))
+);
+alter table public.stock_reversals enable row level security;
+revoke all on public.stock_reversals from public,anon,authenticated;
+create policy deny_direct_access on public.stock_reversals for all to anon,authenticated using(false) with check(false);
+create trigger audit_change after insert on public.stock_reversals for each row execute function public.capture_audit();
+create trigger immutable_entry before update or delete on public.stock_reversals for each row execute function public.forbid_mutation();
+create view public.inventory_sales_daily with(security_barrier=true) as
+select i.date,l.product_id,p.family,sum(l.sold)::bigint bottles,sum(l.sold*l.price)::bigint sales,sum(public.product_gain(l.sold,l.cost,l.price))::bigint gain
+from public.inventory_sessions i join public.inventory_lines l on l.inventory_id=i.id join public.products p on p.id=l.product_id
+where i.kind='periodic' and not exists(select 1 from public.stock_reversals r where r.inventory_id=i.id)
+group by i.date,l.product_id,p.family;
+revoke all on public.inventory_sales_daily from public,anon,authenticated;
+create function public.inventory_statistics(p_from date,p_to date,p_family text default null) returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare rows_v jsonb;begin
+ perform public.require_secure_session(false);
+ if not exists(select 1 from public.profiles where id=auth.uid() and role='admin') then raise exception 'Action réservée à l’administrateur.';end if;
+ if p_from is null or p_to is null or p_to<p_from or p_to-p_from>365 or (p_family is not null and p_family not in ('sobebra','other')) then raise exception 'Période ou famille invalide.';end if;
+ select coalesce(jsonb_agg(to_jsonb(r) order by r.units desc,r.sales desc,r.name),'[]') into rows_v from (
+ select p.id,p.name,p.family,coalesce(sum(d.bottles),0)::bigint units,coalesce(sum(d.sales),0)::bigint sales,coalesce(sum(d.gain),0)::bigint gain
+ from public.products p left join public.inventory_sales_daily d on d.product_id=p.id and d.date between p_from and p_to where p_family is null or p.family=p_family group by p.id) r;
+ return jsonb_build_object('products',rows_v);
+end $$;
+alter function public.apply_command(uuid,jsonb) rename to apply_command_payroll_v4;
+revoke all on function public.apply_command_payroll_v4(uuid,jsonb) from public,anon,authenticated;
+create function public.apply_command(p_id uuid,p_command jsonb) returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare p jsonb:=p_command->'payload';action text:=p_command->>'type';receipt public.stock_receipts%rowtype;inv public.inventory_sessions%rowtype;l public.inventory_lines%rowtype;prod public.products%rowtype;baseline public.inventory_baselines%rowtype;previous uuid;delta bigint;reason_v text;
+begin
+ if action not in ('stock.receipt.reverse','inventory.reverse') then return public.apply_command_payroll_v4(p_id,p_command);end if;
+ if public.prepare_command(p_id,p_command) then return jsonb_build_object('ok',true,'replayed',true);end if;
+ if not exists(select 1 from public.profiles where id=auth.uid() and role='admin') then raise exception 'Action réservée à l’administrateur.';end if;
+ reason_v:=trim(coalesce(p->>'reason',''));if length(reason_v)<5 then raise exception 'Motif détaillé obligatoire.';end if;
+ if action='stock.receipt.reverse' then
+  select * into receipt from public.stock_receipts where id=(p->>'id')::uuid;if not found then raise exception 'Livraison introuvable.';end if;
+  if exists(select 1 from public.stock_reversals where receipt_id=receipt.id) then raise exception 'Livraison déjà annulée.';end if;
+  select * into strict baseline from public.inventory_baselines where product_id=receipt.product_id;
+  if receipt.created_at<=baseline.at then raise exception 'Livraison déjà incluse dans un comptage : annulez les comptages concernés en premier.';end if;
+  select * into strict prod from public.products where id=receipt.product_id for update;
+  if prod.stock<receipt.quantity then raise exception 'Stock insuffisant pour inverser cette livraison.';end if;
+  update public.products set stock=stock-receipt.quantity where id=prod.id;
+  insert into public.stock_movements(date,product_id,quantity,type,note) values(public.local_day(),prod.id,-receipt.quantity,'supply','Écriture inverse livraison : '||reason_v);
+  insert into public.stock_reversals(receipt_id,reason,created_by) values(receipt.id,reason_v,auth.uid());
+ else
+  select * into inv from public.inventory_sessions where id=(p->>'id')::uuid;if not found then raise exception 'Inventaire introuvable.';end if;
+  if exists(select 1 from public.stock_reversals where inventory_id=inv.id) then raise exception 'Inventaire déjà annulé.';end if;
+  for l in select * from public.inventory_lines where inventory_id=inv.id order by product_id loop
+   select * into strict baseline from public.inventory_baselines where product_id=l.product_id;
+   if baseline.inventory_id is distinct from inv.id then raise exception 'Annulez les comptages plus récents avant celui-ci.';end if;
+   select * into strict prod from public.products where id=l.product_id for update;delta:=l.previous_stock-l.counted;
+   if prod.stock+delta<0 then raise exception 'Stock insuffisant pour inverser ce comptage.';end if;
+   update public.products set stock=stock+delta where id=prod.id;
+   insert into public.stock_movements(date,product_id,quantity,type,note) values(public.local_day(),prod.id,delta,'reversal','Écriture inverse inventaire : '||reason_v);
+   select i.id into previous from public.inventory_sessions i join public.inventory_lines il on il.inventory_id=i.id where il.product_id=prod.id and i.created_at<inv.created_at and not exists(select 1 from public.stock_reversals r where r.inventory_id=i.id) order by i.created_at desc limit 1;
+   update public.inventory_baselines set quantity=l.baseline_quantity,at=l.opening_at,inventory_id=previous where product_id=prod.id;
+  end loop;
+  insert into public.stock_reversals(inventory_id,reason,created_by) values(inv.id,reason_v,auth.uid());
+ end if;
+ return public.finish_command(p_id,p_command);
+end $$;
+alter function public.get_snapshot() rename to get_snapshot_payroll_v4;
+revoke all on function public.get_snapshot_payroll_v4() from public,anon,authenticated;
+create function public.get_snapshot() returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare result jsonb;begin
+ result:=public.get_snapshot_payroll_v4();
+ result:=jsonb_set(result,'{data,stockReversals}',coalesce((select jsonb_agg(jsonb_build_object('id',id,'receiptId',receipt_id,'inventoryId',inventory_id,'reason',reason,'date',date) order by created_at) from public.stock_reversals),'[]'));
+ return result;
+end $$;
+-- Initial counts can be replaced only after the original count has been reversed.
+do $$ declare def text;begin
+ select pg_get_functiondef('public.apply_command_stock_v4(uuid,jsonb)'::regprocedure) into def;
+ def:=replace(def,'i.kind=''initial'') then raise exception','i.kind=''initial'' and not exists(select 1 from public.stock_reversals r where r.inventory_id=i.id)) then raise exception');
+ def:=replace(def,'and i.kind=''periodic'' and sheet.created_at>il.opening_at','and i.kind=''periodic'' and not exists(select 1 from public.stock_reversals r where r.inventory_id=i.id) and sheet.created_at>il.opening_at');
+ execute def;
+end $$;
+revoke all on function public.apply_command(uuid,jsonb),public.get_snapshot(),public.inventory_statistics(date,date,text) from public,anon,authenticated;
+grant execute on function public.apply_command(uuid,jsonb),public.get_snapshot(),public.inventory_statistics(date,date,text) to authenticated;
+notify pgrst,'reload schema';
+$migration_0012$;
+    raise notice '202612070012_stock_corrections.sql : installee.';
+  end if;
+end $etape_0012$;
+
+-- Controles de permissions avant validation definitive.
+do $verification$
+declare target text;
+begin
+  foreach target in array array['manager_ledger','manager_inventories','legacy_product_units','legacy_movement_units','stock_receipts','inventory_sessions','inventory_lines','inventory_baselines','punishments','unpaid_absences','pay_periods','pay_reservations','debt_recoveries','pay_adjustments','pay_adjustment_allocations','salary_payments','payslips','pay_corrections','stock_reversals'] loop
+    if not coalesce((select relrowsecurity from pg_class where oid=to_regclass('public.' || target)), false)
+       or has_table_privilege('anon', to_regclass('public.' || target), 'INSERT,UPDATE,DELETE,TRUNCATE')
+       or has_table_privilege('authenticated', to_regclass('public.' || target), 'INSERT,UPDATE,DELETE,TRUNCATE') then
+      raise exception 'Protection RLS ou permissions invalides pour %. Livraison annulee.', target;
+    end if;
+  end loop;
+  if exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and (p.proname like 'apply_command_%' or p.proname like 'get_snapshot_%'
+      or p.proname in ('prepare_command','finish_command','make_payslip','settle_pay_reservations','pay_period_json','effective_pay_net','next_pay_month'))
+      and (has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('authenticated',p.oid,'EXECUTE'))
+  ) then
+    raise exception 'Une fonction interne est accessible directement. Livraison annulee.';
+  end if;
+end $verification$;
+
+notify pgrst, 'reload schema';
+commit;
+
+-- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
+select
+  'Livraison SQL 006 a 012 terminee' as resultat,
+  public.bottles(10, 2, 24) = 242 as conversion_242_ok,
+  public.stock_parts(242, 24) = '{"cases":10,"bottles":2}'::jsonb as decomposition_casiers_ok,
+  public.bottles(0, 7, 24) = 7 as bouteilles_seules_ok,
+  public.inventory_sold(240, 48, 200) = 88 as inventaire_88_ok,
+  public.stock_value(100, 1000) = 100000 as voddy_100000_ok,
+  public.product_gain(120, 600, 800) = 24000 as gain_24000_ok,
+  date '2026-01-31' + 5 = date '2026-02-05' as echeance_5_fevrier_ok,
+  public.period_salary(30000, date '2026-01-01', date '2026-01-31', true, 0) = 30000 as mois_complet_ok,
+  (public.payroll_net(30000, 0, 7000, 50, 0)->>'net')::bigint = 23000 as net_23000_ok;

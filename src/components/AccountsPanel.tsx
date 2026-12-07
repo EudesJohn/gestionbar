@@ -42,7 +42,8 @@ export function AccountsPanel({ notify }: { notify: (message: string) => void })
       </>}
       <div className="table-scroll"><table><thead><tr><th>Action</th><th>Administrateur</th><th>Gérant</th></tr></thead><tbody>
         {[
-          ['Fiches journalières', 'Oui', 'Oui'], ['Personnel, produits et stock', 'Oui', 'Oui'],
+          ['Fiches journalières et personnel', 'Oui', 'Oui'], ['Catalogue et stock central', 'Gestion', 'Lecture sans prix d’achat'],
+          ['Marchandise confiée au gérant', 'Gestion', 'Lecture'], ['Dépôts et inventaires du comptoir', 'Oui', 'Son compte'],
           ['Dettes et remboursements', 'Oui', 'Oui'], ['Modification du salaire', 'Oui', 'Non'],
           ['Salaires', 'Paiement', 'Lecture'], ['Annulation de fiche', 'Avec motif', 'Avec motif'],
           ['Créer les comptes et attribuer les rôles', 'Oui', 'Non'],

@@ -1,6 +1,7 @@
 import type { Data } from '../types';
 import { activeSheets, receivedValue, summary } from './domain';
 import { dateLabel, monthLabel, shiftDate } from './format';
+import { lineAmount } from './business';
 
 export type AnalyticsPeriod = 'day' | 'week' | 'month';
 export type Grouping = 'day' | 'week' | 'month';
@@ -39,7 +40,7 @@ export function analyze(data: Data, from: string, to: string, grouping: Grouping
     const daySheets = byDate.get(date) || [];
     return {
       date, ...summary(daySheets), records: daySheets.length,
-      margin: daySheets.reduce((sum, sheet) => sum + sheet.lines.reduce((s, l) => s + l.sold * (l.price - l.cost), 0), 0),
+      margin: daySheets.reduce((sum, sheet) => sum + sheet.lines.reduce((s, l) => s + lineAmount(l)-l.sold*l.cost, 0), 0),
       previousSales: summary(byDate.get(shiftDate(date, -dates.length)) || []).sales,
     };
   });
@@ -55,7 +56,7 @@ export function analyze(data: Data, from: string, to: string, grouping: Grouping
   });
   const products = data.products.map(product => {
     const lines = sheets.flatMap(sheet => sheet.lines.filter(line => line.productId === product.id));
-    return { id: product.id, name: product.name, category: product.category, sales: lines.reduce((sum, line) => sum + line.sold * line.price, 0), units: lines.reduce((sum, line) => sum + line.sold, 0), margin: lines.reduce((sum, line) => sum + line.sold * (line.price - line.cost), 0) };
+    return { id: product.id, name: product.name, category: product.category, sales: lines.reduce((sum, line) => sum + lineAmount(line), 0), units: lines.reduce((sum, line) => sum + line.sold, 0), margin: lines.reduce((sum, line) => sum + lineAmount(line)-line.sold*line.cost, 0) };
   }).filter(product => product.units > 0).sort((a, b) => b.sales - a.sales);
   const employees = data.employees.map(employee => {
     const individual = sheets.filter(sheet => sheet.employeeId === employee.id);
@@ -67,8 +68,12 @@ export function analyze(data: Data, from: string, to: string, grouping: Grouping
   const margin = daily.reduce((sum, day) => sum + day.margin, 0);
   const bestDay = daily.filter(day => day.records > 0).sort((a, b) => b.sales - a.sales)[0];
   const recordedDays = daily.filter(day => day.records > 0).length;
+  const amountSheets = sheets.filter(sheet => sheet.mode === 'amount');
+  const importedSales = sheets.reduce((sum, sheet) => sum + (sheet.mode === 'amount' ? sheet.importedValue || 0 : sheet.lines.filter(l => data.products.find(p => p.id === l.productId)?.category === 'Importée').reduce((s, l) => s + lineAmount(l), 0)), 0);
+  const importedUnknown = amountSheets.filter(sheet => sheet.importedValue === null || sheet.importedValue === undefined).reduce((sum, sheet) => sum + (sheet.merchandiseValue || 0), 0);
+  const marginAvailable = amountSheets.length === 0;
   return {
-    from, to, previousFrom, previousTo, sheets, totals, previous, margin, daily, employees, products, categories, bestDay, recordedDays,
+    from, to, previousFrom, previousTo, sheets, totals, previous, margin, marginAvailable, importedSales, importedUnknown, amountSheets: amountSheets.length, daily, employees, products, categories, bestDay, recordedDays,
     average: recordedDays ? Math.round(totals.sales / recordedDays) : 0,
     marginRate: totals.sales ? margin / totals.sales * 100 : 0,
     sales: grouped.map(d => ({ label: d.label, detail: d.detail, values: [d.sales, d.previous] })),

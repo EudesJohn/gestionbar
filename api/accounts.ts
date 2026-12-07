@@ -64,7 +64,7 @@ export default async function handler(req: Request, res: ServerResponse) {
 
     const normalizedEmail = email.trim().toLowerCase();
     const { data: permitted, error: securityError } = await userClient.rpc('authorize_account_creation');
-    if (securityError) return reply(403, { error: 'Une session active avec double authentification est nécessaire. Reconnectez-vous ou contactez l’administrateur.' });
+    if (securityError) return reply(403, { error: 'Une session active est nécessaire. Reconnectez-vous ou contactez l’administrateur.' });
     if (permitted !== true) { res.setHeader('Retry-After', '600'); return reply(429, { error: 'Trop de créations de comptes. Patientez quelques minutes.' }); }
     const { data: created, error: createError } = await serverClient.auth.admin.createUser({
       email: normalizedEmail, password, email_confirm: true, user_metadata: { name: name.trim() },

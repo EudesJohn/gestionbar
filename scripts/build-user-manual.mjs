@@ -1,0 +1,19 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
+
+const chapters = JSON.parse(await readFile(new URL('../src/content/user-guide.json', import.meta.url), 'utf8'));
+const escape = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const contents = chapters.map((chapter, index) => `<li><a href="#${chapter.id}">${String(index + 1).padStart(2, '0')} · ${escape(chapter.title)}</a></li>`).join('');
+const articles = chapters.map((chapter, index) => `<section id="${chapter.id}"><h2>${String(index + 1).padStart(2, '0')} · ${escape(chapter.title)}</h2><p class="intro">${escape(chapter.summary)}</p><p><strong>Qui peut le faire ?</strong> ${escape(chapter.roles)}</p><ol>${chapter.steps.map(step => `<li>${escape(step)}</li>`).join('')}</ol><aside><strong>Exemple concret</strong><p>${escape(chapter.example)}</p></aside><h3>À vérifier</h3><ul>${chapter.checks.map(check => `<li>${escape(check)}</li>`).join('')}</ul></section>`).join('');
+const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Comptoir — Manuel d’utilisation</title><style>
+@page{size:A4;margin:17mm 16mm 20mm}*{box-sizing:border-box}body{font:11pt/1.6 Arial,sans-serif;color:#263e33;max-width:900px;margin:40px auto;padding:0 22px}h1{font-size:30pt;line-height:1.15;letter-spacing:-1px}h2{font-size:18pt;line-height:1.35;break-after:avoid}h3{font-size:12pt;break-after:avoid}p{margin:10px 0}.eyebrow{letter-spacing:2px;font-size:9pt;color:#5d7467}.intro{color:#526b5d}header{border-bottom:3px solid #1b5743;padding-bottom:30px}nav{padding:24px 0}nav ul{list-style:none;padding:0;columns:2}nav li{margin:8px 0;break-inside:avoid}a{color:#1b5743}section{padding-top:24px;border-top:1px solid #dce7df;margin-top:24px}li{padding-left:5px;margin:10px 0}aside{background:#f4f4e9;border-left:3px solid #b78a29;padding:12px 16px;margin:18px 0}aside p{margin-bottom:0}footer{margin-top:30px;font-size:9pt;color:#526b5d}@media(max-width:600px){nav ul{columns:1}body{padding:0 16px}}@media print{body{margin:0;padding:0;max-width:none}section{break-before:page;border:0;padding:0;margin:0}nav{break-after:page}li,aside{break-inside:avoid}a{text-decoration:none;color:inherit}}
+</style></head><body><header><p class="eyebrow">COMPTOIR · LA GESTION, AU CLAIR.</p><h1>Manuel d’utilisation</h1><p>Le guide complet de l’administrateur et du gérant.</p><p class="intro">Tous les montants sont en FCFA entiers. Les petites ampoules de l’application expliquent les actions, champs et indicateurs à l’endroit où vous en avez besoin.</p></header><nav aria-label="Sommaire"><h2>Retrouvez votre sujet</h2><ul>${contents}</ul></nav>${articles}<footer>Comptoir · Manuel disponible depuis Aide & prise en main. Le document décrit la version produits, stock physique et paie par périodes ; les anciennes fiches conservent leurs règles historiques.</footer></body></html>`;
+await writeFile(new URL('../public/manuel-utilisation.html', import.meta.url), html, 'utf8');
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  await page.setContent(html, { waitUntil: 'load' });
+  await page.pdf({ path: fileURLToPath(new URL('../public/manuel-utilisation.pdf', import.meta.url)), format: 'A4', printBackground: true, displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: '<div style="font:9px Arial;color:#526b5d;width:100%;text-align:center">Comptoir · Manuel d’utilisation · <span class="pageNumber"></span> / <span class="totalPages"></span></div>' });
+} finally { await browser.close(); }
+console.log(`Manuel généré : ${chapters.length} chapitres, HTML et PDF.`);

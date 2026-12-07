@@ -26,7 +26,7 @@ export function PaymentDonut({ data, from, to }: { data: Data; from: string; to:
   </ChartCard>;
 }
 
-export function AnalyticsPanels({ data, from, to, grouping = 'day', extended = false }: { data: Data; from: string; to: string; grouping?: Grouping; extended?: boolean }) {
+export function AnalyticsPanels({ data, from, to, grouping = 'day', extended = false, admin = true }: { data: Data; from: string; to: string; grouping?: Grouping; extended?: boolean; admin?: boolean }) {
   const a = useMemo(() => analyze(data, from, to, grouping), [data, from, to, grouping]);
   const debts = currentDebtDistribution(data);
   const debtLabels = { shortage: 'Manquants', credit: 'Crédits clients', advance: 'Avances', other: 'Autres retenues' };
@@ -35,18 +35,18 @@ export function AnalyticsPanels({ data, from, to, grouping = 'day', extended = f
     <div className="analytics-insights">
       <div><span className="insight-symbol"><CalendarDays size={18} /></span><span>Meilleur jour<strong>{a.bestDay ? dateLabel(a.bestDay.date, { weekday: 'short', day: 'numeric', month: 'short' }) : 'En attente de fiches'}</strong><small>{a.bestDay ? fcfa(a.bestDay.sales) : 'Sur la période sélectionnée'}</small></span></div>
       <div><span className="insight-symbol"><TrendingUp size={18} /></span><span>Moyenne par jour enregistré<strong>{fcfa(a.average)}</strong><small>{a.recordedDays} jour(s) avec au moins une fiche</small></span></div>
-      <div><span className="insight-symbol"><Wallet size={18} /></span><span>Taux de marge brute<strong>{percentage(a.marginRate)}</strong><small>Hors charges fixes et salaires</small></span></div>
+      <div><span className="insight-symbol"><Wallet size={18} /></span><span>Produits importés renseignés<strong>{fcfa(a.importedSales)}</strong><small>{a.importedUnknown ? `${fcfa(a.importedUnknown)} de vente sans répartition renseignée` : 'Montant global déclaré sur les fiches'}</small></span></div>
     </div>
     <div className="analytics-grid">
-      <ChartCard title="Ventes par produit" description="Les six références qui contribuent le plus aux ventes.">
-        <RankingChart title="Classement des produits" items={a.products.slice(0, 6).map(p => ({ label: p.name, value: p.sales, detail: `${p.units} bouteille(s) vendue(s) · marge brute ${fcfa(p.margin)}` }))} />
+      <ChartCard title="Répartition globale des ventes" description="Les montants importés déclarés, le reste connu et les montants non ventilés.">
+        <DonutChart title="Ventes importées et autres ventes" slices={[{label:'Produits importés renseignés',value:a.importedSales,color:c.gold},{label:'Autres ventes renseignées',value:Math.max(0,a.totals.sales-a.importedSales-a.importedUnknown),color:c.green},{label:'Répartition non renseignée',value:a.importedUnknown,color:c.muted}]} emptyText="Aucune vente sur la période." />
       </ChartCard>
       <ChartCard title="Ventes par serveuse" description="Classement de l’équipe sur la période sélectionnée.">
         <RankingChart title="Classement des serveuses" color={c.blue} items={a.employees.slice(0, 6).map(e => ({ label: e.name, value: e.sales, detail: `${e.days} jour(s) enregistré(s) · taux de manquants ${percentage(e.shortageRate)}` }))} />
       </ChartCard>
-      <ChartCard title="Marge brute & dépenses" description="La marge des produits vendus et les dépenses justifiées." value={fcfa(a.margin)} note="Marge brute estimée avant dépenses et charges fixes">
-        <TimeChart title="Courbe de marge et dépenses" points={a.margins} series={[{ label: 'Marge brute', color: c.green }, { label: 'Dépenses', color: c.purple }]} hasData={a.sheets.length > 0} />
-        <p className="visual-footnote">Calcul avec les prix enregistrés sur chaque fiche. Ce montant n’est pas le bénéfice net du bar.</p>
+      <ChartCard title="Recettes remises & dépenses" description="Cash et Momo réellement remis, comparés aux dépenses justifiées." value={fcfa(a.totals.cash+a.totals.momo)} note="Encaissements sur les fiches, hors remboursements de dettes">
+        <TimeChart title="Courbe des remises et dépenses" points={a.payments.map((p,i)=>({...p,values:[p.values[0]+p.values[1],a.margins[i]?.values[1]||0]}))} series={[{ label: 'Cash + Momo', color: c.green }, { label: 'Dépenses', color: c.purple }]} hasData={a.sheets.length > 0} />
+        <p className="visual-footnote">La saisie globale ne permet pas de déduire une marge exacte par produit. Aucun bénéfice artificiel n’est affiché.</p>
       </ChartCard>
       <ChartCard title="Manquants & crédits clients" description="Repérez les écarts et les ventes à crédit de la période." value={fcfa(a.totals.shortage)} note="Manquants constatés sur les fiches sélectionnées">
         <TimeChart title="Courbe des manquants et crédits" points={a.gaps} series={[{ label: 'Manquants', color: c.orange }, { label: 'Crédits clients', color: c.blue }]} variant="line" hasData={a.sheets.length > 0} />
@@ -57,8 +57,8 @@ export function AnalyticsPanels({ data, from, to, grouping = 'day', extended = f
           <TimeChart title="Histogramme des encaissements" points={a.payments} series={[{ label: 'Cash', color: c.green }, { label: 'Mobile Money', color: c.gold }]} variant="bars" hasData={a.sheets.length > 0} />
         </ChartCard>
         <ChartCard title="Activité des jours" description="L’intensité de la couleur représente les ventes du jour."><ActivityCalendar days={a.daily} /></ChartCard>
-        <ChartCard title="Ventes par catégorie" description="La contribution des familles de boissons aux ventes.">
-          <DonutChart title="Répartition des ventes par catégorie" slices={a.categories.map((category, i) => ({ ...category, color: [c.green, c.gold, c.blue, c.purple][i] }))} emptyText="Aucun produit vendu sur cette période." />
+        <ChartCard title="Détail produit historique" description="Les anciennes fiches détaillées seulement. Les nouvelles ventes en montants ne sont pas ventilées par boisson.">
+          <RankingChart title="Anciennes ventes par produit" items={a.products.slice(0,6).map(p=>({label:p.name,value:p.sales,detail:admin?`${p.units} bouteille(s) · marge historique ${fcfa(p.margin)}`:`${p.units} bouteille(s)`}))} emptyText="Aucune ancienne fiche détaillée sur cette période. Les ventes globales restent visibles dans les autres graphiques." />
         </ChartCard>
       </>}
       <ChartCard title="Dettes encore dues" description="Situation actuelle, toutes dates confondues.">
@@ -66,7 +66,7 @@ export function AnalyticsPanels({ data, from, to, grouping = 'day', extended = f
         <p className="visual-footnote">Les remboursements et les retenues sur salaire réduisent ces soldes.</p>
       </ChartCard>
       <ChartCard title="Réserve & seuils de stock" description="Les sept produits les plus proches de leur seuil, au stock actuel.">
-        <RankingChart title="Stock actuel et seuils d’alerte" unit="bt." items={stockCoverage(data).map(p => ({ label: p.name, value: p.stock, threshold: p.threshold, color: p.stock <= p.threshold ? c.orange : c.green, detail: `Seuil : ${p.threshold} bouteilles · ${p.stock <= p.threshold ? 'à réapprovisionner' : 'stock disponible'}` }))} emptyText="Ajoutez des produits et un inventaire de départ pour suivre la réserve." />
+        <RankingChart title="Stock actuel et seuils d’alerte" unit="unités" items={stockCoverage(data).map(p => ({ label: p.name, value: p.stock, threshold: p.threshold, color: p.stock <= p.threshold ? c.orange : c.green, detail: `Unité : ${p.stockUnit==='case'?'casier / carton':'bouteille (ancien catalogue)'} · seuil ${p.threshold} · ${p.stock <= p.threshold ? 'à réapprovisionner' : 'disponible'}` }))} emptyText="Ajoutez des produits et un inventaire de départ pour suivre la réserve." />
         <p className="visual-footnote"><span className="threshold-key" />Le repère vertical indique le seuil d’alerte.</p>
       </ChartCard>
     </div>

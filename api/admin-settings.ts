@@ -43,7 +43,7 @@ export default async function handler(req: Request, res: ServerResponse) {
       const name = body.name.trim().replace(/\s+/gu, ' ');
       if (Array.from(name).length < 2 || Array.from(name).length > 150) return reply(422, { error: 'Indiquez un nom de 2 à 150 caractères.' });
       const { error: securityError } = await userClient.rpc('touch_secure_session');
-      if (securityError) return reply(403, { error: 'Une session active avec double authentification est nécessaire.' });
+      if (securityError) return reply(403, { error: 'Une session active est nécessaire.' });
       // The display name lives in profiles, the source read by get_snapshot.
       // Keep the target fixed to the authenticated admin and recheck the role in the UPDATE.
       // The existing database trigger records the old and new profile values.
@@ -58,10 +58,10 @@ export default async function handler(req: Request, res: ServerResponse) {
     if (body.action === 'password' && (typeof body.password !== 'string' || body.password.length < 15 || Buffer.byteLength(body.password, 'utf8') > 72)) return reply(422, { error: 'Le nouveau mot de passe doit contenir au moins 15 caractères, dans la limite de 72 octets.' });
 
     const { data: permitted, error: securityError } = await userClient.rpc('authorize_admin_credentials_change', { p_kind: body.action });
-    if (securityError) return reply(403, { error: 'Une session active avec double authentification est nécessaire.' });
+    if (securityError) return reply(403, { error: 'Une session active est nécessaire.' });
     if (permitted !== true) { res.setHeader('Retry-After', '900'); return reply(429, { error: 'Trop de tentatives. Réessayez dans 15 minutes.' }); }
 
-    // Reauthenticate in a separate short-lived session; never replace the caller's MFA session.
+    // Reauthenticate in a separate short-lived session; never replace the caller's session.
     const verifier = createClient(url, publicKey, options);
     const { data: verified, error: verifyError } = await verifier.auth.signInWithPassword({ email: auth.user.email, password: body.currentPassword });
     if (verifyError || verified.user?.id !== auth.user.id) return reply(403, { error: 'Le mot de passe actuel est incorrect.' });

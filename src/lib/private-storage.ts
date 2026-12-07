@@ -1,21 +1,24 @@
 import Dexie from 'dexie';
 import type { Table } from 'dexie';
 import type { Data, Profile, QueuedCommand } from '../types';
+import { OFFLINE_ACCESS_MS } from './security';
 
-export interface Snapshot { data: Data; profile: Profile; profiles: Profile[] }
+export interface Snapshot { data: Data; profile: Profile; profiles: Profile[]; offlineAccess?: { email: string; verifiedAt: number } }
 export interface Envelope { version: 1; iv: string; ciphertext: string }
 interface SnapshotRow { key: string; sealed: Envelope }
 interface QueueRow { id: string; owner: string; createdAt: string; sealed: Envelope }
 interface SaltRow { owner: string; salt: string }
+interface AccessRow { owner: string; email: string; failures: number; retryAt: number }
 type LegacySnapshot = Snapshot & { key: string };
 type LegacyQueue = QueuedCommand & { owner: string };
 const db = new Dexie('comptoir-v1') as Dexie & {
   cache: Table<LegacySnapshot>; queue: Table<LegacyQueue>; snapshots: Table<SnapshotRow>;
-  outbox: Table<QueueRow>; salts: Table<SaltRow>;
+  outbox: Table<QueueRow>; salts: Table<SaltRow>; access: Table<AccessRow>;
 };
 db.version(1).stores({ cache: 'key', queue: 'id, owner, createdAt' });
 db.version(2).stores({ cache: 'key', queue: 'id, owner, createdAt', snapshots: 'key', outbox: 'id, owner, createdAt', salts: 'owner' })
   .upgrade(transaction => transaction.table('cache').filter(row => row.key !== 'demo').delete().then(() => undefined));
+db.version(3).stores({ cache: 'key', queue: 'id, owner, createdAt', snapshots: 'key', outbox: 'id, owner, createdAt', salts: 'owner', access: 'owner, &email' });
 const keys = new Map<string, CryptoKey>();
 const keyName = (owner: string) => `comptoir-vault-${owner}`;
 const encode = (value: Uint8Array) => btoa(String.fromCharCode(...value));
@@ -66,21 +69,62 @@ export async function unlockVault(owner: string, password: string) {
   }
   await db.cache.delete(owner); // Synced snapshots can be downloaded again.
 }
-export async function clearSnapshot(owner: string) { await db.snapshots.delete(owner); await db.cache.delete(owner); }
-export async function lockVault(owner: string) {
+export async function clearSnapshot(owner: string) { await db.snapshots.delete(owner); await db.cache.delete(owner); await db.access.delete(owner); }
+export async function lockVault(owner: string, options: { preserveSnapshot?: boolean } = {}) {
   keys.delete(owner); sessionStorage.removeItem(keyName(owner));
-  await clearSnapshot(owner);
+  if (!options.preserveSnapshot) await clearSnapshot(owner);
 }
 export async function readSnapshot(owner: string): Promise<Snapshot | undefined> {
   if (owner === 'demo') return db.cache.get('demo');
   const row = await db.snapshots.get(owner);
   if (!row) return undefined;
-  try { return await unseal<Snapshot>(await keyFor(owner), row.sealed, `snapshot:${owner}`); }
-  catch { await db.snapshots.delete(owner); return undefined; }
+  return unseal<Snapshot>(await keyFor(owner), row.sealed, `snapshot:${owner}`);
 }
 export async function saveSnapshot(owner: string, snapshot: Snapshot) {
   if (owner === 'demo') { await db.cache.put({ key: owner, ...snapshot }); return; }
-  await db.snapshots.put({ key: owner, sealed: await seal(await keyFor(owner), snapshot, `snapshot:${owner}`) });
+  await commitSnapshot(owner, snapshot);
+}
+export async function commitSnapshot(owner: string, snapshot: Snapshot, confirmedIds: string[] = []) {
+  const sealed = await seal(await keyFor(owner), snapshot, `snapshot:${owner}`);
+  await db.transaction('rw', db.snapshots, db.outbox, db.access, async () => {
+    await db.snapshots.put({ key: owner, sealed });
+    for (const id of confirmedIds) {
+      const row = await db.outbox.get(id);
+      if (row?.owner === owner) await db.outbox.delete(id);
+    }
+    if (snapshot.offlineAccess) {
+      const email = snapshot.offlineAccess.email.trim().toLowerCase();
+      await db.access.where('email').equals(email).delete();
+      await db.access.put({ owner, email, failures: 0, retryAt: 0 });
+    }
+  });
+}
+export function hasOfflineAccess(snapshot: Snapshot, now = Date.now()) {
+  const verified = snapshot.offlineAccess?.verifiedAt || 0;
+  return verified > 0 && verified <= now + 300000 && now < verified + OFFLINE_ACCESS_MS && snapshot.data.securityVersion === 1 && ['admin', 'manager'].includes(snapshot.profile.role);
+}
+export async function unlockOfflineVault(email: string, password: string): Promise<Snapshot> {
+  const account = await db.access.where('email').equals(email.trim().toLowerCase()).first();
+  const unavailable = 'Accès local indisponible. Connectez-vous une première fois avec Internet sur cet appareil.';
+  if (!account) throw new Error(unavailable);
+  if (account.retryAt > Date.now()) throw new Error('Trop de tentatives. Patientez cinq minutes avant de réessayer.');
+  const [salt, row] = await Promise.all([db.salts.get(account.owner), db.snapshots.get(account.owner)]);
+  if (!salt || !row) throw new Error(unavailable);
+  const key = await deriveVaultKey(password, salt.salt);
+  let snapshot: Snapshot;
+  try { snapshot = await unseal<Snapshot>(key, row.sealed, `snapshot:${account.owner}`); }
+  catch {
+    const failures = account.failures + 1;
+    await db.access.update(account.owner, { failures, retryAt: failures >= 5 ? Date.now() + 300000 : 0 });
+    throw new Error('Adresse e-mail ou mot de passe local incorrect.');
+  }
+  if (snapshot.profile.id !== account.owner || snapshot.offlineAccess?.email.toLowerCase() !== account.email || !hasOfflineAccess(snapshot)) {
+    throw new Error('L’accès local doit être renouvelé. Reconnectez-vous avec Internet (au moins une fois tous les 30 jours).');
+  }
+  keys.set(account.owner, key);
+  sessionStorage.setItem(keyName(account.owner), encode(new Uint8Array(await crypto.subtle.exportKey('raw', key))));
+  await db.access.update(account.owner, { failures: 0, retryAt: 0 });
+  return snapshot;
 }
 export async function listQueue(owner: string): Promise<QueuedCommand[]> {
   if (!owner || owner === 'demo' || !isVaultUnlocked(owner)) return [];
@@ -95,6 +139,11 @@ export async function updateQueue(owner: string, id: string, error: string) {
   const row = await db.outbox.get(id); if (!row || row.owner !== owner) return;
   const key = await keyFor(owner); const item = await unseal<QueuedCommand>(key, row.sealed, `queue:${owner}:${id}`);
   await db.outbox.update(id, { sealed: await seal(key, { ...item, error }, `queue:${owner}:${id}`) });
+}
+export async function saveQueuedCommand(owner: string, item: QueuedCommand) {
+  const row = await db.outbox.get(item.id);
+  if (!row || row.owner !== owner) throw new Error('Opération locale introuvable.');
+  await db.outbox.put({ ...row, sealed: await seal(await keyFor(owner), item, `queue:${owner}:${item.id}`) });
 }
 export async function deleteQueue(owner: string, id: string) {
   const row = await db.outbox.get(id); if (row?.owner === owner) await db.outbox.delete(id);

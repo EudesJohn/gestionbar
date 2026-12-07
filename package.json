@@ -6,9 +6,13 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
+    "build:sql": "node scripts/build-sql-release.mjs",
+    "build:manual": "node scripts/build-user-manual.mjs",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "vitest run tests/domain.test.ts tests/database.test.ts tests/accounts.test.ts tests/security.test.ts tests/admin-settings.test.ts tests/auth-update.test.tsx tests/analytics.test.ts --exclude **/.local/**",
-    "test:e2e": "playwright test"
+    "test": "vitest run tests/domain.test.ts tests/database.test.ts tests/amount-account.test.ts tests/accounts.test.ts tests/security.test.ts tests/admin-settings.test.ts tests/keep-alive.test.ts tests/auth-update.test.tsx tests/analytics.test.ts tests/offline.test.ts tests/privilege-escalation.test.ts tests/features.test.ts tests/business.test.ts tests/sql-release.test.ts --exclude **/.local/**",
+    "test:sql": "vitest run tests/sql-release.test.ts tests/features.test.ts tests/privilege-escalation.test.ts",
+    "test:e2e": "playwright test",
+    "test:offline": "node scripts/build-offline-test.mjs && playwright test --config playwright.offline.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.2.8",

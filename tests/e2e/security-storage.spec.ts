@@ -40,3 +40,25 @@ test('logout destroys the cached snapshot and key while queued work remains encr
   expect(JSON.stringify(result.raw)).not.toContain('confidential-test-note');
   expect(JSON.stringify(result.raw)).not.toContain('confidential-test-salary');
 });
+
+test('offline unlock preserves encrypted data, rejects incorrect passwords and expires after 30 days', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Bonjour, Eudes' })).toBeVisible();
+  const result = await page.evaluate(async () => {
+    const storage = await import('/src/lib/private-storage.ts' as string);
+    const owner = 'offline-unlock-owner'; const password = 'synthetic-offline-password';
+    const snapshot = { data: { securityVersion: 1, secret: 'confidential-offline-data' }, profile: { id: owner, name: 'Offline Test', role: 'manager' }, profiles: [], offlineAccess: { email: 'offline@test.example', verifiedAt: Date.now() } };
+    await storage.unlockVault(owner, password); await storage.saveSnapshot(owner, snapshot);
+    await storage.lockVault(owner, { preserveSnapshot: true });
+    let wrongBlocked = false;
+    try { await storage.unlockOfflineVault('offline@test.example', 'incorrect-password'); } catch { wrongBlocked = true; }
+    const recovered = await storage.unlockOfflineVault('offline@test.example', password);
+    snapshot.offlineAccess.verifiedAt = Date.now() - 31 * 86400000;
+    await storage.saveSnapshot(owner, snapshot); await storage.lockVault(owner, { preserveSnapshot: true });
+    let expiredBlocked = false;
+    try { await storage.unlockOfflineVault('offline@test.example', password); } catch { expiredBlocked = true; }
+    await storage.lockVault(owner);
+    return { wrongBlocked, recovered: recovered.data.secret, expiredBlocked, locked: !storage.isVaultUnlocked(owner) };
+  });
+  expect(result).toEqual({ wrongBlocked: true, recovered: 'confidential-offline-data', expiredBlocked: true, locked: true });
+});

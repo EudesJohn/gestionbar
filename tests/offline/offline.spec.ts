@@ -1,0 +1,232 @@
+import { expect, test } from '@playwright/test';
+import type { BrowserContext, Page, WebSocketRoute } from '@playwright/test';
+import { applyCommand } from '../../src/lib/domain';
+import { emptyData } from '../../src/lib/seed';
+import { today } from '../../src/lib/format';
+import type { Command, Profile } from '../../src/types';
+
+const admin: Profile = { id: '10000000-0000-4000-8000-000000000001', name: 'Admin Test', role: 'admin' };
+const manager: Profile = { id: '10000000-0000-4000-8000-000000000002', name: 'Gérant Test', role: 'manager' };
+const password = 'offline-test-password-only';
+const emailFor = (profile: Profile) => `${profile.role}@test.example`;
+function backend(modern = false) {
+  let data = emptyData(); data.securityVersion = 1;
+  data.employees.push({ id: crypto.randomUUID(), name: 'Rose Test', hiredOn: today(), salary: 30000, status: 'active', phone: '', sponsor: '', color: '#ddd', restDay: 0 });
+  data.products.push({ id: crypto.randomUUID(), name: 'Casier Test', category: 'Locale', pack: 1, stockUnit: 'case', stock: 100, price: 6000, cost: 4000, threshold: 2 });
+  if(modern){data.featureVersion=4;data.settings.paymentDelayDays=5;data.employees[0].hiredOn='2026-01-01';Object.assign(data.products[0],{family:'sobebra',pack:24,stockUnit:'bottle',stock:240,price:800,cost:600,casePrice:19200});data.inventoryBaselines=[{productId:data.products[0].id,quantity:240,at:'2026-01-01T00:00:00.000Z'}];}
+  data = applyCommand(data, { type: 'manager.entrust', payload: { id: crypto.randomUUID(), date: today(), managerId: manager.id, note: 'Remise initiale', lines: [{ productId: data.products[0].id, quantity: 10 }] } }, admin);
+  const receipts = new Map<string, Command>();
+  const sockets = new Map<WebSocketRoute, { topic: string; join_ref?: string }>();
+  let loseNextResponse = false; let rejectNext = false;
+  const push = () => {
+    for (const [socket, info] of sockets) {
+      socket.send(JSON.stringify([info.join_ref, null, info.topic, 'postgres_changes', { ids: [1], data: { schema: 'public', table: 'sync_events', type: 'UPDATE', commit_timestamp: new Date().toISOString(), columns: [], record: { id: 1, changed_at: new Date().toISOString() }, old_record: { id: 1 }, errors: null } }]));
+    }
+  };
+  const attach = async (context: BrowserContext, actor = admin) => {
+    await context.routeWebSocket(/offline-test\.supabase\.co/, socket => {
+      socket.onMessage(message => {
+        const raw = JSON.parse(String(message));
+        const msg = Array.isArray(raw) ? { join_ref: raw[0], ref: raw[1], topic: raw[2], event: raw[3], payload: raw[4] } : raw;
+        if (msg.event === 'phx_join') sockets.set(socket, { topic: msg.topic, join_ref: msg.join_ref });
+        if (msg.event === 'phx_leave') sockets.delete(socket);
+        if (['phx_join', 'phx_leave', 'heartbeat'].includes(msg.event)) socket.send(JSON.stringify([msg.join_ref, msg.ref, msg.topic, 'phx_reply', { status: 'ok', response: msg.event === 'phx_join' ? { postgres_changes: [{ id: 1, event: '*', schema: 'public', table: 'sync_events' }] } : {} }]));
+      });
+      socket.onClose(() => sockets.delete(socket));
+    });
+    await context.route('https://offline-test.supabase.co/**', async route => {
+      const url = new URL(route.request().url());
+      const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      if (url.pathname.includes('/auth/v1/token')) {
+        const credentials = route.request().postDataJSON();
+        if (credentials.email !== emailFor(actor) || credentials.password !== password) return json({ error: 'invalid_grant', error_description: 'Invalid login credentials' }, 400);
+        const now = Math.floor(Date.now() / 1000);
+        const token = `${btoa('{}')}.${btoa(JSON.stringify({ sub: actor.id, exp: now + 3600, amr: [{ method: 'password', timestamp: now }] }))}.signature`;
+        return json({ access_token: token, refresh_token: 'synthetic-refresh-token', token_type: 'bearer', expires_in: 3600, user: { id: actor.id, email: emailFor(actor), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() } });
+      }
+      if (url.pathname.includes('/auth/v1/')) return json({});
+      if (url.pathname.endsWith('/get_snapshot')) {
+        const snapshot = structuredClone(data);
+        if (actor.role === 'manager') { snapshot.products.forEach(p => p.cost = 0); snapshot.employees.forEach(e => e.salary = 0); snapshot.audit = []; }
+        return json({ data: snapshot, profile: actor, profiles: [admin, manager] });
+      }
+      if (url.pathname.endsWith('/apply_command')) {
+        const { p_id: id, p_command: command } = route.request().postDataJSON() as { p_id: string; p_command: Command };
+        if (rejectNext) { rejectNext = false; return json({ code: 'P0001', message: 'Journée déjà clôturée sur un autre appareil.' }, 400); }
+        if (receipts.has(id)) { expect(command).toEqual(receipts.get(id)); return json({ ok: true, replayed: true }); }
+        try { data = applyCommand(data, command, actor); receipts.set(id, command); }
+        catch (e) { return json({ code: 'P0001', message: (e as Error).message }, 400); }
+        push();
+        if (loseNextResponse) { loseNextResponse = false; return route.abort('failed'); }
+        return json({ ok: true });
+      }
+      return json(null);
+    });
+  };
+  return { attach, get data() { return data; }, get receipts() { return receipts; }, get subscribers() { return sockets.size; }, push, loseResponse: () => { loseNextResponse = true; }, reject: () => { rejectNext = true; } };
+}
+async function signIn(page: Page, actor = admin, local = false) {
+  await page.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(actor));
+  await page.getByLabel('Mot de passe', { exact: true }).fill(password);
+  await page.getByRole('button', { name: local ? /^(Déverrouiller hors connexion|Ouvrir les données locales)$/ : 'Se connecter', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /Bonjour,/ })).toBeVisible();
+}
+async function ready(page: Page) {
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: /Bonjour,/ })).toBeVisible();
+}
+async function sale(page: Page) {
+  await page.getByRole('button', { name: 'Nouvelle fiche', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Serveuse', { exact: true }).selectOption({ label: 'Rose Test' });
+  await dialog.getByLabel('Marchandise prise / vente totale', { exact: true }).fill('60000');
+  await dialog.getByLabel('Cash remis', { exact: true }).fill('50000');
+  await dialog.getByLabel('Mobile Money remis', { exact: true }).fill('5000');
+  await dialog.getByRole('button', { name: 'Valider la fiche', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+}
+
+test('works after closing and reopening offline, then synchronizes a dependent repayment and deposit', async ({ page, context }) => {
+  const server = backend(); await server.attach(context);
+  await page.goto('/'); await signIn(page); await ready(page);
+  await context.setOffline(true); await sale(page);
+  await expect(page.locator('.status-banner').filter({ hasText: '1 opération(s)' })).toBeVisible();
+  await page.getByRole('navigation').getByRole('button', { name: 'Dettes & manquants', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: 'Rose Test' }).getByRole('button', { name: 'Régulariser', exact: true }).click();
+  await page.getByLabel('Montant remboursé (FCFA)', { exact: true }).fill('2000');
+  await page.getByRole('button', { name: 'Confirmer le remboursement', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Rose Test' })).toContainText('3 000 FCFA');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
+  await page.getByRole('button', { name: 'Enregistrer un dépôt', exact: true }).click();
+  await page.getByLabel('Montant effectivement déposé (FCFA)', { exact: true }).fill('10000');
+  await page.getByLabel('Référence / destinataire du dépôt', { exact: true }).fill('Reçu du promoteur');
+  await page.getByRole('button', { name: 'Valider l’opération', exact: true }).click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  expect(server.receipts.size).toBe(0);
+  await page.close();
+  const reopened = await context.newPage(); await reopened.goto('/');
+  await expect(reopened.getByRole('button', { name: 'Déverrouiller hors connexion', exact: true })).toBeVisible();
+  await signIn(reopened, admin, true);
+  await expect(reopened.locator('.status-banner').filter({ hasText: '3 opération(s)' })).toBeVisible();
+  await context.setOffline(false);
+  await reopened.getByRole('button', { name: 'Se reconnecter', exact: true }).click();
+  const dialog = reopened.getByRole('dialog');
+  await dialog.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(admin)); await dialog.getByLabel('Mot de passe', { exact: true }).fill(password);
+  await dialog.getByRole('button', { name: 'Se connecter', exact: true }).click();
+  await expect(reopened.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0, { timeout: 15000 });
+  expect(server.receipts.size).toBe(3); expect(server.data.sheets).toHaveLength(1);
+  expect(server.data.debts[0].balance).toBe(3000);
+  expect(server.data.managerLedger.find(e => e.kind === 'deposit')?.cashDelta).toBe(-10000);
+});
+
+test('new bottle inventories and a fine repayment survive offline reopening and synchronize in order',async({page,context})=>{
+ const server=backend(true);await server.attach(context);await page.goto('/');await signIn(page);await ready(page);await context.setOffline(true);
+ await page.getByRole('navigation').getByRole('button',{name:'Stock & inventaire',exact:true}).click();await page.getByRole('button',{name:'Approvisionner',exact:true}).click();let dialog=page.getByRole('dialog');
+ await dialog.getByLabel('Quantité — casiers',{exact:true}).fill('2');await dialog.getByLabel('Fournisseur',{exact:true}).fill('Sobebra Cotonou');await dialog.getByRole('button', { name: 'Valider le stock', exact: true }).click();await expect(dialog).not.toBeVisible();
+ await page.getByRole('button', { name: 'Faire un inventaire', exact: true }).click();dialog=page.getByRole('dialog');await dialog.getByLabel('Casier Test',{exact:true}).check();await dialog.getByLabel('Comptage Casier Test — casiers',{exact:true}).fill('8');await dialog.getByLabel('Comptage Casier Test — bouteilles',{exact:true}).fill('8');await dialog.getByLabel('Motif / observation',{exact:true}).fill('Comptage de fin de service');await expect(dialog).toContainText('88 vendu(s)');await dialog.getByRole('button', { name: 'Valider le stock', exact: true }).click();await expect(dialog).not.toBeVisible();
+ await page.getByRole('navigation').getByRole('button',{name:'Punitions',exact:true}).click();await page.getByRole('button', { name: 'Proposer une punition', exact: true }).click();dialog=page.getByRole('dialog');await dialog.getByLabel('Type',{exact:true}).selectOption('fine');await dialog.getByLabel('Amende (FCFA)', { exact: true }).fill('2000');await dialog.getByLabel('Motif',{exact:true}).fill('Retard au service test');await dialog.getByRole('button', { name: 'Enregistrer la proposition', exact: true }).click();await expect(dialog).not.toBeVisible();
+ await page.getByRole('row').filter({hasText:'Retard au service test'}).getByRole('button',{name:'Valider',exact:true}).click();
+ await page.getByRole('navigation').getByRole('button', { name: 'Dettes & manquants', exact: true }).click();await page.getByRole('row').filter({hasText:'Retard au service test'}).getByRole('button', { name: 'Régulariser', exact: true }).click();await page.getByLabel('Montant remboursé (FCFA)', { exact: true }).fill('500');await page.getByRole('button', { name: 'Confirmer le remboursement', exact: true }).click();await expect(page.getByRole('dialog')).not.toBeVisible();
+ await page.close();const reopened=await context.newPage();await reopened.goto('/');await signIn(reopened,admin,true);await expect(reopened.locator('.status-banner').filter({hasText:'5 opération(s)'})).toBeVisible();await context.setOffline(false);await reopened.getByRole('button',{name:'Se reconnecter',exact:true}).click();dialog=reopened.getByRole('dialog');await dialog.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(admin));await dialog.getByLabel('Mot de passe', { exact: true }).fill(password);await dialog.getByRole('button',{name:'Se connecter',exact:true}).click();
+ await expect(reopened.locator('.status-banner').filter({hasText:'opération(s) en attente'})).toHaveCount(0,{timeout:15000});expect(server.data.products[0].stock).toBe(200);expect(server.data.inventories?.[0].lines[0].sold).toBe(88);expect(server.data.debts[0].balance).toBe(1500);expect(server.receipts.size).toBe(5);
+});
+
+test('a delayed salary period and partial payment can be prepared offline and synchronized once',async({page,context})=>{
+ const server=backend(true);await server.attach(context);await page.goto('/');await signIn(page);await ready(page);await context.setOffline(true);await page.getByRole('navigation').getByRole('button',{name:'Salaires',exact:true}).click();await page.getByLabel('Mois des salaires', { exact: true }).fill('2026-01');await page.getByRole('row').filter({hasText:'Rose Test'}).getByRole('button', { name: 'Ouvrir la période', exact: true }).click();
+ await page.getByRole('button', { name: 'Ouvrir cette période', exact: true }).click();await page.getByRole('button', { name: 'Valider la période et la fiche de paie', exact: true }).click();await page.getByLabel('Montant versé (FCFA)', { exact: true }).fill('15000');await page.getByLabel('Date de paiement réelle', { exact: true }).fill('2026-02-05');await page.getByRole('button', { name: 'Confirmer le versement', exact: true }).click();await expect(page.locator('.payslip-print')).toContainText('APERÇU PROVISOIRE');await page.getByRole('button',{name:'Fermer',exact:true}).last().click();
+ await context.setOffline(false);await expect(page.locator('.status-banner').filter({hasText:'opération(s) en attente'})).toHaveCount(0,{timeout:15000});expect(server.receipts.size).toBe(3);expect(server.data.salaryPayments).toHaveLength(1);expect(server.data.salaryPayments![0].amount).toBe(15000);expect(server.data.payPeriods![0].scheduledOn).toBe('2026-02-05');
+});
+
+test('a lost response is retried once and a refusal blocks later operations visibly', async ({ page, context }) => {
+  const server = backend(); await server.attach(context);
+  await page.goto('/'); await signIn(page); await ready(page);
+  server.loseResponse(); await sale(page);
+  // Realtime also asks for a refresh; the persisted request is replayed automatically.
+  await expect.poll(() => server.receipts.size).toBe(1);
+  await expect(page.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0, { timeout: 15000 });
+  expect(server.receipts.size).toBe(1); expect(server.data.sheets).toHaveLength(1);
+  await context.setOffline(true);
+  await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
+  await page.getByRole('button', { name: 'Enregistrer un dépôt', exact: true }).click();
+  await page.getByLabel('Montant effectivement déposé (FCFA)', { exact: true }).fill('1000');
+  await page.getByLabel('Référence / destinataire du dépôt', { exact: true }).fill('Dépôt à vérifier');
+  await page.getByRole('button', { name: 'Valider l’opération', exact: true }).click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await page.getByRole('button', { name: 'Inventaire en valeur', exact: true }).click();
+  await page.getByLabel('Valeur de vente réellement comptée (FCFA)', { exact: true }).fill('0');
+  await page.getByLabel('Référence / observation', { exact: true }).fill('Comptage après dépôt');
+  await page.getByRole('button', { name: 'Enregistrer le comptage', exact: true }).click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  server.reject(); await context.setOffline(false);
+  await expect(page.locator('.error-banner')).toContainText('Journée déjà clôturée');
+  await page.getByRole('button', { name: 'Vérifier', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('Dépôt au promoteur');
+  await expect(page.getByRole('dialog')).toContainText('Journée déjà clôturée');
+  expect(server.receipts.size).toBe(1);
+  expect(server.data.managerInventories).toHaveLength(0);
+  await page.getByRole('button', { name: 'Retirer cette opération refusée', exact: true }).click();
+  await page.getByRole('button', { name: 'Synchroniser maintenant', exact: true }).click();
+  await expect.poll(() => server.data.managerInventories.length).toBe(1);
+  expect(server.data.managerLedger.filter(e => e.kind === 'deposit')).toHaveLength(0);
+});
+
+test('an old installation recovers queued work even when logout removed its cached snapshot', async ({ page, context }) => {
+  const server = backend(); await server.attach(context);
+  await page.goto('/'); await signIn(page); await ready(page);
+  await context.setOffline(true); await sale(page);
+  await page.getByRole('navigation').getByRole('button', { name: 'Dettes & manquants', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: 'Rose Test' }).getByRole('button', { name: 'Régulariser', exact: true }).click();
+  await page.getByLabel('Montant remboursé (FCFA)', { exact: true }).fill('1000');
+  await page.getByRole('button', { name: 'Confirmer le remboursement', exact: true }).click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await page.evaluate(async () => {
+    // Reproduce the previous release's logout: keep the encrypted outbox only.
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open('comptoir-v1'); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(['snapshots', 'access'], 'readwrite');
+      transaction.objectStore('snapshots').clear(); transaction.objectStore('access').clear();
+      transaction.oncomplete = () => resolve(); transaction.onerror = () => reject(transaction.error);
+    });
+    database.close(); sessionStorage.clear();
+  });
+  await context.setOffline(false); await page.reload(); await signIn(page);
+  await expect.poll(() => server.receipts.size).toBe(2);
+  await expect(page.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0);
+  expect(server.data.sheets).toHaveLength(1);
+  expect(server.data.debts[0].balance).toBe(4000);
+});
+
+test('two users receive updates over realtime without reloading, and the manager keeps restricted rights', async ({ browser }) => {
+  const server = backend();
+  const a = await browser.newContext(); const m = await browser.newContext();
+  await server.attach(a, admin); await server.attach(m, manager);
+  const adminPage = await a.newPage(); const managerPage = await m.newPage();
+  try {
+    await adminPage.goto('/'); await signIn(adminPage, admin);
+    await managerPage.goto('/'); await signIn(managerPage, manager);
+    await expect.poll(() => server.subscribers).toBe(2);
+    await managerPage.getByRole('navigation').getByRole('button', { name: 'Personnel', exact: true }).click();
+    await adminPage.getByRole('navigation').getByRole('button', { name: 'Personnel', exact: true }).click();
+    await adminPage.getByRole('button', { name: 'Ajouter une serveuse', exact: true }).click();
+    await adminPage.getByLabel('Nom et prénoms', { exact: true }).fill('Aminata Simultanée');
+    await adminPage.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+    await expect(managerPage.getByRole('heading', { name: 'Aminata Simultanée' })).toBeVisible({ timeout: 10000 });
+    await expect(managerPage.getByRole('button', { name: 'Paramètres', exact: true })).toHaveCount(0);
+    await managerPage.getByRole('navigation').getByRole('button', { name: 'Stock & inventaire', exact: true }).click();
+    await expect(managerPage.getByRole('button', { name: 'Approvisionner', exact: true })).toHaveCount(0);
+    // Both devices prepare the same daily sheet while disconnected.
+    await a.setOffline(true); await m.setOffline(true);
+    await adminPage.getByRole('button', { name: 'Comptoir, accueil', exact: true }).click();
+    await managerPage.getByRole('button', { name: 'Comptoir, accueil', exact: true }).click();
+    await sale(adminPage); await sale(managerPage);
+    await a.setOffline(false);
+    await expect.poll(() => server.data.sheets.length).toBe(1);
+    await m.setOffline(false);
+    await expect(managerPage.locator('.error-banner')).toContainText('déjà une fiche');
+    expect(server.data.sheets).toHaveLength(1);
+    await expect(managerPage.locator('.status-banner').filter({ hasText: '1 opération(s)' })).toBeVisible();
+  } finally { await a.close(); await m.close(); }
+});

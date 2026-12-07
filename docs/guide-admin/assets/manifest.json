@@ -1,0 +1,246 @@
+{
+  "date": "2026-11-18T09:58:52.462Z",
+  "source": "Composants réels, données entièrement fictives et environnement local isolé",
+  "screenshots": [
+    {
+      "name": "connexion",
+      "note": "Connexion avec e-mail et mot de passe, données fictives."
+    },
+    {
+      "name": "navigation",
+      "note": "Vue des zones de navigation."
+    },
+    {
+      "name": "tableau-bord-haut",
+      "note": "Indicateurs du jour avec données fictives."
+    },
+    {
+      "name": "recherche",
+      "note": "Recherche globale."
+    },
+    {
+      "name": "notifications",
+      "note": "Notifications calculées dans l’application."
+    },
+    {
+      "name": "fiche-jour",
+      "note": "Liste des fiches."
+    },
+    {
+      "name": "nouvelle-fiche",
+      "note": "100 000 de marchandise, 80 000 cash, 15 000 Momo : 5 000 de manquant."
+    },
+    {
+      "name": "fiche-credit",
+      "note": "Client identifié : 5 000 de crédit et 5 000 de manquant."
+    },
+    {
+      "name": "detail-fiche",
+      "note": "Détail de la fiche globale et de ses remises."
+    },
+    {
+      "name": "correction-fiche",
+      "note": "Annulation motivée sans validation pendant la capture."
+    },
+    {
+      "name": "cloture",
+      "note": "Synthèse de clôture, aucun enregistrement."
+    },
+    {
+      "name": "personnel",
+      "note": "Personnel actif."
+    },
+    {
+      "name": "ajouter-serveuse",
+      "note": "Tous les champs de création."
+    },
+    {
+      "name": "dossier-serveuse",
+      "note": "Dossier individuel."
+    },
+    {
+      "name": "modifier-salaire",
+      "note": "Salaire de base réservé à l’administrateur."
+    },
+    {
+      "name": "sortie-contrat",
+      "note": "Sortie motivée, non validée dans la capture."
+    },
+    {
+      "name": "anciens-contrats",
+      "note": "Historique du personnel sorti."
+    },
+    {
+      "name": "catalogue",
+      "note": "Catalogue, prix, conditionnement et réserve."
+    },
+    {
+      "name": "ajouter-produit",
+      "note": "Création et stock initial."
+    },
+    {
+      "name": "stock",
+      "note": "État du stock de réserve."
+    },
+    {
+      "name": "approvisionnement",
+      "note": "Quantité dans l’unité du produit."
+    },
+    {
+      "name": "inventaire",
+      "note": "Comptage réel de la réserve en casiers."
+    },
+    {
+      "name": "mouvements",
+      "note": "Historique des entrées, sorties et ajustements."
+    },
+    {
+      "name": "compte-gerant",
+      "note": "Les quatre soldes du compte."
+    },
+    {
+      "name": "journal-gerant",
+      "note": "Historique des opérations du compte."
+    },
+    {
+      "name": "confier-casiers",
+      "note": "10 casiers à 6 000 FCFA : 60 000 FCFA confiés."
+    },
+    {
+      "name": "depot-promoteur",
+      "note": "Dépôt du cash effectivement remis."
+    },
+    {
+      "name": "inventaire-gerant",
+      "note": "Comptage du comptoir au prix de vente."
+    },
+    {
+      "name": "correction-compte",
+      "note": "Écriture inverse motivée."
+    },
+    {
+      "name": "dettes",
+      "note": "Solde et filtres de dettes."
+    },
+    {
+      "name": "nouvelle-dette",
+      "note": "Création manuelle d’une dette ou avance."
+    },
+    {
+      "name": "remboursement",
+      "note": "Remboursement partiel ou total."
+    },
+    {
+      "name": "dettes-soldees",
+      "note": "Les dettes soldées restent consultables."
+    },
+    {
+      "name": "salaires",
+      "note": "Préparation des salaires."
+    },
+    {
+      "name": "paiement-salaire",
+      "note": "Relevé avant confirmation de paiement."
+    },
+    {
+      "name": "salaire-paye",
+      "note": "Salaire enregistré et bouton PDF."
+    },
+    {
+      "name": "rapports",
+      "note": "Courbe des ventes et répartition des encaissements."
+    },
+    {
+      "name": "repartition-ventes",
+      "note": "Répartition globale des ventes"
+    },
+    {
+      "name": "ventes-serveuses",
+      "note": "Ventes par serveuse"
+    },
+    {
+      "name": "recettes-depenses",
+      "note": "Recettes remises & dépenses"
+    },
+    {
+      "name": "manquants-credits",
+      "note": "Manquants & crédits clients"
+    },
+    {
+      "name": "cash-momo",
+      "note": "Cash & Momo au fil du temps"
+    },
+    {
+      "name": "calendrier",
+      "note": "Activité des jours"
+    },
+    {
+      "name": "produits-historiques",
+      "note": "Détail produit historique"
+    },
+    {
+      "name": "graphe-dettes",
+      "note": "Dettes encore dues"
+    },
+    {
+      "name": "graphe-stock",
+      "note": "Réserve & seuils de stock"
+    },
+    {
+      "name": "graphe-interactif",
+      "note": "Lecture clavier et montants."
+    },
+    {
+      "name": "graphe-chiffres",
+      "note": "Tableau de valeurs déplié."
+    },
+    {
+      "name": "parametres",
+      "note": "Paramètres de l’établissement."
+    },
+    {
+      "name": "comptes",
+      "note": "Rôles et suspensions fictifs."
+    },
+    {
+      "name": "creer-compte",
+      "note": "Formulaire vide, aucun mot de passe illustré."
+    },
+    {
+      "name": "changer-role",
+      "note": "Confirmation de suspension, non validée."
+    },
+    {
+      "name": "mon-compte",
+      "note": "Nom, e-mail et mot de passe ; adresses fictives."
+    },
+    {
+      "name": "audit",
+      "note": "Journal d’audit fictif."
+    },
+    {
+      "name": "profil-deconnexion",
+      "note": "Déconnexion et rôle."
+    },
+    {
+      "name": "aide",
+      "note": "Aide intégrée."
+    },
+    {
+      "name": "file-attente",
+      "note": "Conflit de synchronisation fictif."
+    },
+    {
+      "name": "hors-connexion",
+      "note": "Indication hors connexion illustrée."
+    },
+    {
+      "name": "menu-mobile",
+      "note": "Menu latéral sur téléphone."
+    },
+    {
+      "name": "tableau-mobile",
+      "note": "Tableau de bord sur téléphone."
+    }
+  ]
+}

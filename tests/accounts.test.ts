@@ -73,8 +73,8 @@ describe('administrator account endpoint', () => {
     expect((await request({ ...fixtures, extra: 'x'.repeat(9000) })).status).toBe(400);
     expect(createUser).not.toHaveBeenCalled();
   });
-  it('fails closed without MFA, a live session, or a working security RPC', async () => {
-    rpc.mockResolvedValue({ error: { message: 'MFA_REQUIRED' }, data: null });
+  it('fails closed without an active session or a working security RPC', async () => {
+    rpc.mockResolvedValue({ error: { message: 'SESSION_EXPIRED' }, data: null });
     expect((await request()).status).toBe(403); expect(createUser).not.toHaveBeenCalled();
   });
   it('enforces the committed account-creation limit before calling Auth', async () => {

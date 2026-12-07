@@ -30,10 +30,10 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe('administrator personal credentials', () => {
-  it('rejects managers, missing MFA and foreign origins', async () => {
+  it('rejects managers, expired sessions and foreign origins', async () => {
     single.mockResolvedValue({ data: { role: 'manager' }, error: null });
     expect((await request()).status).toBe(403);
-    single.mockResolvedValue({ data: { role: 'admin' }, error: null }); rpc.mockResolvedValue({ error: { message: 'MFA_REQUIRED' } });
+    single.mockResolvedValue({ data: { role: 'admin' }, error: null }); rpc.mockResolvedValue({ error: { message: 'SESSION_EXPIRED' } });
     expect((await request()).status).toBe(403);
     expect((await request(payload, 'https://evil.example')).status).toBe(403);
     expect(signIn).not.toHaveBeenCalled(); expect(requestAuth).not.toHaveBeenCalled();

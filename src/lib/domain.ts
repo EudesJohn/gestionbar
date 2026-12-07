@@ -1,13 +1,24 @@
 import type { Command, Data, Debt, Employee, Profile, Sheet } from '../types';
-import { today, uid } from './format';
+import { today, uid as newId } from './format';
+import { custodyValue, lineAmount,recoverableDebt } from './business';
+import { applyFeatureCommand, regularizeRepayment,recoverPayrollDebt } from './feature-domain';
 
 export const activeSheets = (data: Data, date?: string) => data.sheets.filter(s => s.status === 'validated' && (!date || s.date === date));
-export const salesValue = (sheet: Sheet) => sheet.lines.reduce((sum, l) => sum + l.sold * l.price, 0);
-export const receivedValue = (sheet: Sheet) => sheet.lines.reduce((sum, l) => sum + l.received * l.price, 0);
-export const accountableValue = (sheet: Sheet) => sheet.shortageBasis === 'received' ? receivedValue(sheet) : salesValue(sheet);
+export const salesValue = (sheet: Sheet) => sheet.mode === 'amount' ? sheet.merchandiseValue || 0 : sheet.lines.reduce((sum, l) => sum + lineAmount(l), 0);
+export const receivedValue = (sheet: Sheet) => sheet.mode === 'amount' ? sheet.merchandiseValue || 0 : sheet.lines.reduce((sum, l) => sum + l.received * l.price, 0);
+export const accountableValue = (sheet: Sheet) => sheet.mode === 'amount' || sheet.shortageBasis === 'received' ? receivedValue(sheet) : salesValue(sheet);
 export const shortageValue = (sheet: Sheet) => accountableValue(sheet) - sheet.cash - sheet.momo - sheet.expense - sheet.credit;
-export const remainingValue = (sheet: Sheet) => receivedValue(sheet) - salesValue(sheet);
+// Unsold bottles remain available at their unit price. A case discount applies
+// only to bottles actually sold as a complete case, never to the remainder.
+export const remainingValue = (sheet: Sheet) => sheet.mode === 'amount'
+  ? receivedValue(sheet) - salesValue(sheet)
+  : sheet.lines.reduce((sum, line) => sum + (line.received - line.sold) * line.price, 0);
 export const debtTotal = (data: Data, employeeId?: string) => data.debts.filter(d => !employeeId || d.employeeId === employeeId).reduce((s, d) => s + d.balance, 0);
+export function managerBalance(data: Data, managerId: string) {
+  const entries = (data.managerLedger || []).filter(entry => entry.managerId === managerId);
+  const sum = entries.reduce((s, e) => ({ merchandise: s.merchandise + e.merchandiseDelta, cash: s.cash + e.cashDelta, momo: s.momo + e.momoDelta }), { merchandise: 0, cash: 0, momo: 0 });
+  return { ...sum, total: sum.merchandise + sum.cash + sum.momo };
+}
 export function summary(sheets: Sheet[]) {
   return sheets.reduce((a, s) => ({ sales: a.sales + salesValue(s), cash: a.cash + s.cash, momo: a.momo + s.momo, shortage: a.shortage + s.shortage, expense: a.expense + s.expense, credit: a.credit + s.credit, deposit: a.deposit + s.deposit }), { sales: 0, cash: 0, momo: 0, shortage: 0, expense: 0, credit: 0, deposit: 0 });
 }
@@ -22,7 +33,7 @@ export function payrollPreview(data: Data, employee: Employee, month: string, bo
 export function allowed(profile: Profile, type: Command['type']) {
   if (profile.role === 'admin') return true;
   if (profile.role !== 'manager') return false;
-  return !['employee.salary', 'payroll.pay', 'settings.update', 'profile.role'].includes(type);
+  return ['employee.create','employee.depart','sheet.create','sheet.reverse','debt.create','debt.settle','day.close','manager.deposit','manager.inventory','punishment.propose'].includes(type);
 }
 function ensure(test: unknown, message: string): asserts test { if (!test) throw new Error(message); }
 function integer(value: number, label: string, max = 1_000_000_000) { ensure(Number.isSafeInteger(value) && value >= 0 && value <= max, `${label} : indiquez un entier positif ou nul (maximum ${max}).`); }
@@ -35,10 +46,15 @@ function checkDebtLimit(data: Data, id: string, amount: number, kind: Debt['kind
 }
 
 // Used for immediate local validation. The database independently validates every command.
-export function applyCommand(source: Data, command: Command, profile: Profile): Data {
+export function applyCommand(source: Data, command: Command, profile: Profile, options?: { uid: () => string; now: string }): Data {
   ensure(allowed(profile, command.type), 'Votre rôle ne permet pas cette action.');
   const data = structuredClone(source);
-  const now = new Date().toISOString();
+  const uid = options?.uid || newId;
+  const now = options?.now || new Date().toISOString();
+  if (applyFeatureCommand(data,command,profile,uid,now)) {
+    data.audit.unshift({id:uid(),date:now,actor:profile.name,action:command.type,detail:command.type});return data;
+  }
+  const modern = data.featureVersion === 4;
   let detail = '';
   switch (command.type) {
     case 'employee.create': {
@@ -50,20 +66,25 @@ export function applyCommand(source: Data, command: Command, profile: Profile): 
     case 'employee.depart': {
       const e = employeeOf(data, command.payload.id); dateValid(command.payload.date); ensure(command.payload.reason.trim().length >= 3, 'Un motif de sortie est nécessaire.');
       ensure(command.payload.date >= e.hiredOn, 'La sortie doit être postérieure à la prise de service.');
+      if(modern){ensure(!data.payPeriods?.some(p=>p.employeeId===e.id&&((p.status==='closed'&&p.endsOn>command.payload.date)||(p.status==='open'&&p.startsOn>command.payload.date))),'Ce départ affecte une période déjà enregistrée.');for(const p of data.payPeriods||[])if(p.employeeId===e.id&&p.status==='open'&&p.endsOn>command.payload.date){p.endsOn=command.payload.date;const d=new Date(`${p.endsOn}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+p.delayDays);p.scheduledOn=d.toISOString().slice(0,10);}}
       e.status = 'departed'; e.departedOn = command.payload.date; e.departureReason = command.payload.reason; detail = `${e.name} — ${e.departureReason}`; break;
     }
     case 'employee.salary': {
+      if(modern) ensure(!data.payPeriods?.some(p=>p.employeeId===command.payload.id&&p.status==='open'),'Clôturez les périodes ouvertes avant de modifier le salaire.');
       integer(command.payload.salary, 'Salaire'); const e = employeeOf(data, command.payload.id); e.salary = command.payload.salary; detail = e.name; break;
     }
     case 'product.create': {
       const p = command.payload; ensure(p.name.trim().length >= 2, 'Indiquez un nom de produit.');
       ensure(!data.products.some(x => x.name.toLocaleLowerCase() === p.name.toLocaleLowerCase()), 'Ce produit existe déjà.');
       integer(p.price, 'Prix de vente'); integer(p.cost, "Prix d’achat"); integer(p.stock, 'Stock initial'); integer(p.pack, 'Conditionnement', 1000); integer(p.threshold, 'Seuil'); ensure(p.pack > 0 && p.price > 0, 'Prix et conditionnement doivent être supérieurs à zéro.');
+      ensure(p.stockUnit === undefined || ['case', 'bottle'].includes(p.stockUnit), 'Unité de stock invalide.');
+      if(modern){ensure(p.family==='sobebra'||p.family==='other','Famille invalide.');if(p.family==='sobebra'){integer(p.casePrice||0,'Prix casier',1_000_000_000_000);ensure((p.casePrice||0)>0,'Prix casier obligatoire.');}else{p.pack=1;p.casePrice=undefined;}p.stockUnit='bottle';data.inventoryBaselines||=[];data.inventoryBaselines.push({productId:p.id,quantity:p.stock,at:now});}
       data.products.push(p); if (p.stock) data.movements.push({ id: uid(), productId: p.id, quantity: p.stock, type: 'supply', date: today(), note: 'Inventaire initial' }); detail = p.name; break;
     }
     case 'stock.supply': {
       const p = productOf(data, command.payload.productId); const c = command.payload; integer(c.quantity, 'Quantité'); dateValid(c.date); ensure(c.quantity > 0 && c.note.trim(), 'Indiquez une quantité et le fournisseur.');
-      p.stock += c.quantity; data.movements.push({ id: uid(), productId: p.id, quantity: c.quantity, type: 'supply', note: c.note, date: c.date }); detail = `${p.name} · +${c.quantity} bouteilles`; break;
+      if(modern){integer(c.purchaseAmount??c.quantity*p.cost,'Valeur d’achat',1_000_000_000_000);ensure((c.supplier||c.note).trim().length>=2,'Fournisseur obligatoire.');data.stockReceipts||=[];data.stockReceipts.push({id:c.id||uid(),productId:p.id,date:c.date,quantity:c.quantity,purchaseAmount:c.purchaseAmount??c.quantity*p.cost,supplier:c.supplier||c.note,reference:c.reference||'',cost:p.cost,price:p.price,createdAt:now});}
+      p.stock += c.quantity; data.movements.push({ id: uid(), productId: p.id, quantity: c.quantity, type: 'supply', note: c.note, date: c.date,recordedAt:now }); detail = `${p.name} · +${c.quantity} bouteilles`; break;
     }
     case 'stock.inventory': {
       const c = command.payload; const p = productOf(data, c.productId); integer(c.actual, 'Stock réel'); dateValid(c.date); ensure(c.note.trim().length >= 3, 'Expliquez le comptage ou l’écart.');
@@ -71,40 +92,73 @@ export function applyCommand(source: Data, command: Command, profile: Profile): 
     }
     case 'sheet.create': {
       const s = structuredClone(command.payload); const e = employeeOf(data, s.employeeId); dateValid(s.date);
-      ensure(e.status === 'active' && s.date >= e.hiredOn, 'Cette serveuse n’est pas en service à cette date.');
+      ensure((modern ? (!e.departedOn||s.date<=e.departedOn):e.status === 'active') && s.date >= e.hiredOn, 'Cette serveuse n’est pas en service à cette date.');
       ensure(!data.closures.some(c => c.date === s.date), 'Cette journée est déjà clôturée.');
       ensure(!activeSheets(data, s.date).some(x => x.employeeId === s.employeeId), 'Cette serveuse a déjà une fiche validée ce jour.');
+      if (s.mode === 'amount') {
+        integer(s.merchandiseValue || 0, 'Marchandise prise'); ensure((s.merchandiseValue || 0) > 0, 'Indiquez le montant de marchandise prise.');
+        if (s.importedValue !== null && s.importedValue !== undefined) { integer(s.importedValue, 'Produits importés'); ensure(s.importedValue <= s.merchandiseValue!, 'La part importée ne peut pas dépasser la marchandise prise.'); }
+        s.managerId = profile.role === 'manager' ? profile.id : s.managerId;
+        ensure(s.managerId, 'Sélectionnez le compte du gérant.');
+        const balance = managerBalance(data, s.managerId);
+        ensure(balance.merchandise >= s.merchandiseValue!, 'Le montant dépasse la valeur de marchandise confiée encore disponible au comptoir.');
+        s.lines = []; s.shortageBasis = 'amount';
+        ensure(s.deposit === 0, 'Les dépôts sont enregistrés dans le compte du gérant.');
+        s.clientCredits ||= [];
+        ensure(s.clientCredits.length <= 20, 'Limite de 20 clients par fiche.');
+        for (const c of s.clientCredits) { integer(c.amount, 'Dette client'); ensure(c.amount > 0 && c.client.trim().length >= 2 && c.client.length <= 150 && c.contact.length <= 80, 'Identifiez chaque client à crédit et son montant dû.'); }
+        s.credit = s.clientCredits.reduce((sum, c) => sum + c.amount, 0);
+        s.client = s.clientCredits.map(c => `${c.client}${c.contact ? ` · ${c.contact}` : ''}`).join(' ; ');
+      } else {
       ensure(s.lines.length > 0, 'Ajoutez au moins un produit.');
       ensure(new Set(s.lines.map(l => l.productId)).size === s.lines.length, 'Un produit ne doit apparaître qu’une seule fois.');
       for (const l of s.lines) {
         const p = productOf(data, l.productId); integer(l.received, 'Quantité reçue', 100000); integer(l.sold, 'Quantité vendue', 100000);
         ensure(l.received > 0 && l.sold <= l.received, 'La quantité vendue ne peut pas dépasser la quantité reçue.');
         ensure(l.received <= p.stock, `Stock insuffisant : ${p.name} (${p.stock} disponible).`);
-        l.price = p.price; l.cost = p.cost; p.stock -= l.received;
+        l.price = p.price; l.cost = p.cost;
+        if(modern){integer(l.casesSold||0,'Casiers vendus');ensure((l.casesSold||0)*p.pack<=l.sold&&(p.family==='sobebra'||!l.casesSold),'Casiers vendus incohérents.');l.casePrice=p.casePrice;l.amount=(l.casesSold||0)*(p.casePrice||0)+(l.sold-(l.casesSold||0)*p.pack)*p.price;p.stock-=l.sold;}else p.stock -= l.received;
+      }
       }
       for (const key of ['cash', 'momo', 'expense', 'deposit', 'credit'] as const) integer(s[key], key);
       ensure(!s.expense || s.expenseNote.trim().length >= 3, 'Justifiez les dépenses.');
       ensure(!s.credit || (data.settings.creditAllowed && s.client.trim().length >= 2), 'Le crédit doit être autorisé et le client identifié.');
       ensure(s.deposit <= s.cash + s.momo, 'Le dépôt ne peut pas dépasser le total remis.');
-      s.shortageBasis = 'received';
+      if (s.mode !== 'amount') {
+        s.shortageBasis=modern?'sold':'received';
+        if(modern){ensure(s.deposit===0,'Les dépôts sont enregistrés dans le compte du gérant.');s.managerId=profile.role==='manager'?profile.id:s.managerId;if(s.managerId)ensure(managerBalance(data,s.managerId).merchandise>=salesValue(s),'Confiez d’abord la marchandise au compte du gérant.');}
+      }
       ensure(receivedValue(s) <= 1_000_000_000, 'La valeur totale de la fiche dépasse le maximum autorisé.');
       const shortage = shortageValue(s); ensure(shortage >= 0, 'Le total déclaré dépasse la marchandise prise. Corrigez les montants avant validation.');
       // A real shortage must always be recorded, even if it exceeds a warning limit.
       if (s.credit) checkDebtLimit(data, e.id, s.credit, 'credit');
       s.shortage = shortage; s.status = 'validated'; s.createdAt = now;
       data.sheets.push(s);
-      for (const l of s.lines) data.movements.push({ id: uid(), date: s.date, productId: l.productId, quantity: -l.received, type: 'issue', sheetId: s.id, note: e.name });
+      for (const l of s.lines) if(!modern||l.sold) data.movements.push({ id: uid(), date: s.date, productId: l.productId, quantity: -(modern?l.sold:l.received), type: 'issue', sheetId: s.id, note: e.name,recordedAt:now });
       if (shortage) data.debts.push({ id: uid(), employeeId: e.id, date: s.date, kind: 'shortage', amount: shortage, balance: shortage, sheetId: s.id, note: `Manquant de la fiche du ${s.date}` });
-      if (s.credit) data.debts.push({ id: uid(), employeeId: e.id, date: s.date, kind: 'credit', amount: s.credit, balance: s.credit, sheetId: s.id, note: s.client });
+      if (s.mode === 'amount') {
+        data.managerLedger ||= [];
+        data.managerLedger.push({ id: uid(), managerId: s.managerId!, date: s.date, kind: 'sales', merchandiseDelta: -s.merchandiseValue!, cashDelta: s.cash, momoDelta: s.momo, employeeDebt: s.shortage + s.credit, sheetId: s.id, note: `Fiche de ${e.name}` });
+        for (const c of s.clientCredits || []) data.debts.push({ id: uid(), employeeId: e.id, date: s.date, kind: 'credit', amount: c.amount, balance: c.amount, sheetId: s.id, note: `${c.client}${c.contact ? ` · ${c.contact}` : ''}` });
+      } else if (s.credit) data.debts.push({ id: uid(), employeeId: e.id, date: s.date, kind: 'credit', amount: s.credit, balance: s.credit, sheetId: s.id, note: s.client });
+      if(modern&&s.mode!=='amount'&&s.managerId)data.managerLedger.push({id:uid(),managerId:s.managerId,date:s.date,kind:'sales',merchandiseDelta:-salesValue(s),cashDelta:s.cash,momoDelta:s.momo,employeeDebt:s.shortage+s.credit,sheetId:s.id,note:`Fiche de ${e.name}`});
       detail = `${e.name} · ${s.date}`; break;
     }
     case 'sheet.reverse': {
       const s = data.sheets.find(s => s.id === command.payload.id && s.status === 'validated'); ensure(s, 'Fiche introuvable ou déjà annulée.');
       ensure(command.payload.reason.trim().length >= 5, 'Un motif détaillé est obligatoire.');
       ensure(!data.closures.some(c => c.date === s.date), 'Une journée clôturée ne peut pas être annulée.');
+      ensure((s.mode !== 'amount'&&!modern) || profile.role === 'admin' || s.managerId === profile.id, 'Cette fiche appartient à un autre compte gérant.');
+      if(modern)ensure(!data.inventories?.some(i=>i.kind==='periodic'&&!data.stockReversals?.some(r=>r.inventoryId===i.id)&&i.lines.some(l=>s.lines.some(x=>x.productId===l.productId)&&s.createdAt>l.openingAt&&s.createdAt<=i.createdAt)),'Fiche déjà rapprochée dans un inventaire : régularisation nécessaire.');
       ensure(!data.debts.some(d => d.sheetId === s.id && d.amount !== d.balance), 'Cette fiche comporte déjà un règlement. Une régularisation comptable est nécessaire.');
       s.status = 'reversed'; s.reversalReason = command.payload.reason;
-      for (const l of s.lines) { productOf(data, l.productId).stock += l.received; data.movements.push({ id: uid(), date: today(), productId: l.productId, quantity: l.received, type: 'reversal', sheetId: s.id, note: command.payload.reason }); }
+      if (s.mode === 'amount'||(modern&&s.managerId)) {
+        const ledger = (data.managerLedger || []).find(entry => entry.sheetId === s.id && entry.kind === 'sales'); ensure(ledger, 'Écriture comptoir introuvable.');
+        const b = managerBalance(data, ledger.managerId);
+        ensure(b.cash >= ledger.cashDelta && b.momo >= ledger.momoDelta, 'Des fonds ont déjà été déposés. Une régularisation comptable est nécessaire.');
+        data.managerLedger!.push({ ...ledger, id: uid(), date: today(), kind: 'reversal', merchandiseDelta: -ledger.merchandiseDelta, cashDelta: -ledger.cashDelta, momoDelta: -ledger.momoDelta, employeeDebt: -ledger.employeeDebt, reversalOf: ledger.id, note: command.payload.reason });
+      }
+      for (const l of s.lines) { const quantity=modern&&l.amount!=null?l.sold:l.received;productOf(data, l.productId).stock += quantity; data.movements.push({ id: uid(), date: today(), productId: l.productId, quantity, type: 'reversal', sheetId: s.id, note: command.payload.reason,recordedAt:now }); }
       for (const d of data.debts.filter(d => d.sheetId === s.id)) { data.settlements.push({ id: uid(), debtId: d.id, amount: d.balance, date: today(), method: 'reversal', note: command.payload.reason }); d.balance = 0; }
       detail = command.payload.reason; break;
     }
@@ -116,10 +170,17 @@ export function applyCommand(source: Data, command: Command, profile: Profile): 
     }
     case 'debt.settle': {
       const c = command.payload; const d = data.debts.find(d => d.id === c.id); ensure(d, 'Dette introuvable.'); integer(c.amount, 'Remboursement'); dateValid(c.date);
-      ensure(c.date >= d.date, 'Le remboursement doit être postérieur à la dette.'); ensure(c.amount > 0 && c.amount <= d.balance, 'Le montant doit être compris entre 1 FCFA et le solde restant.');
-      d.balance -= c.amount; data.settlements.push({ id: uid(), debtId: d.id, amount: c.amount, method: c.method, date: c.date, note: c.note }); detail = `${employeeOf(data, d.employeeId).name} · ${c.amount} FCFA`; break;
+      const sourceSheet = data.sheets.find(s => s.id === d.sheetId);
+      ensure((modern?!sourceSheet?.managerId:sourceSheet?.mode !== 'amount') || profile.role === 'admin' || sourceSheet?.managerId === profile.id, 'Cette dette appartient à un autre compte gérant.');
+      ensure(c.date >= d.date, 'Le remboursement doit être postérieur à la dette.'); ensure(c.amount > 0 && c.amount <= d.balance+(modern?recoverableDebt(data,d.id):0), 'Le montant doit être compris entre 1 FCFA et le solde restant.');
+      const ordinary=Math.min(c.amount,d.balance);
+      if(modern){regularizeRepayment(data,d.id,ordinary,uid);recoverPayrollDebt(data,d.id,c.amount-ordinary,c.date,c.method,c.note,uid);}
+      d.balance -= ordinary;if(ordinary)data.settlements.push({ id: uid(), debtId: d.id, amount: ordinary, method: c.method, date: c.date, note: c.note });
+      if ((sourceSheet?.mode === 'amount'||modern) && sourceSheet?.managerId) { data.managerLedger ||= []; data.managerLedger.push({ id: uid(), managerId: sourceSheet.managerId, date: c.date, kind: 'repayment', merchandiseDelta: 0, cashDelta: c.method === 'cash' ? c.amount : 0, momoDelta: c.method === 'momo' ? c.amount : 0, employeeDebt: -ordinary, note: `Remboursement · ${employeeOf(data, d.employeeId).name}` }); }
+      detail = `${employeeOf(data, d.employeeId).name} · ${c.amount} FCFA`; break;
     }
     case 'payroll.pay': {
+      ensure(!modern,'Utilisez la période de paie et ses paiements partiels.');
       const c = command.payload; ensure(/^\d{4}-(0[1-9]|1[0-2])$/.test(c.month) && c.month <= today().slice(0, 7), 'Mois invalide.'); integer(c.bonus, 'Prime'); const e = employeeOf(data, c.employeeId);
       ensure(c.month >= e.hiredOn.slice(0, 7) && (!e.departedOn || c.month <= e.departedOn.slice(0, 7)), 'La serveuse n’était pas en contrat durant ce mois.');
       ensure(!data.payrolls.some(p => p.employeeId === e.id && p.month === c.month), 'Le salaire de ce mois a déjà été payé.');
@@ -139,9 +200,42 @@ export function applyCommand(source: Data, command: Command, profile: Profile): 
     case 'settings.update': {
       const s = command.payload; ensure(s.barName.trim() && s.location.trim(), 'Nom du bar et localisation obligatoires.');
       integer(s.shortageAlert, 'Seuil de manquant'); integer(s.debtLimit, 'Plafond des dettes'); integer(s.advanceLimit, 'Plafond des avances'); integer(s.deductionCap, 'Retenue maximale', 100);
+      if(modern)integer(s.paymentDelayDays??5,'Délai de paiement',90);
       ensure(/^([01]\d|2[0-3]):[0-5]\d$/.test(s.closingTime), 'Heure invalide.'); data.settings = s; detail = 'Paramètres de l’établissement'; break;
     }
     case 'profile.role': throw new Error('La gestion des comptes nécessite une connexion Supabase.');
+    case 'manager.entrust': {
+      const p = command.payload; dateValid(p.date); ensure(p.lines.length > 0 && new Set(p.lines.map(l => l.productId)).size === p.lines.length, 'Ajoutez des produits distincts.');
+      ensure(p.managerId && p.note.trim().length >= 3, 'Indiquez un gérant et une référence.');
+      ensure(!data.closures.some(c => c.date === p.date), 'Journée déjà clôturée.');
+      if(modern){const lines=p.lines.map(l=>{const product=productOf(data,l.productId);integer(l.quantity,'Quantité');ensure(l.quantity>0&&l.quantity<=product.stock,'Quantité nulle ou stock insuffisant.');return {...l,price:product.price,stockUnit:'bottle' as const};});const total=lines.reduce((s,l)=>s+custodyValue(productOf(data,l.productId),l.quantity),0);integer(total,'Valeur confiée');data.managerLedger.push({id:p.id,managerId:p.managerId,date:p.date,kind:'entrust',merchandiseDelta:total,cashDelta:0,momoDelta:0,employeeDebt:0,note:p.note,lines});detail=p.note;break;}
+      const lines = p.lines.map(l => { const product = productOf(data, l.productId); integer(l.quantity, 'Casiers', 100000); ensure(l.quantity > 0, 'Quantité supérieure à zéro requise.');
+        const quantity = l.quantity * (product.stockUnit === 'case' ? 1 : product.pack);
+        ensure(quantity <= product.stock, `Stock insuffisant : ${product.name}.`); product.stock -= quantity;
+        data.movements.push({ id: uid(), date: p.date, productId: product.id, quantity: -quantity, type: 'issue', note: `Confié au gérant · ${p.note}` });
+        return { productId: product.id, quantity: l.quantity, price: product.price * (product.stockUnit === 'case' ? 1 : product.pack), stockUnit: 'case' as const }; });
+      const total = lines.reduce((s, l) => s + l.quantity * l.price, 0); integer(total, 'Valeur confiée');
+      data.managerLedger ||= []; data.managerLedger.push({ id: p.id, managerId: p.managerId, date: p.date, kind: 'entrust', merchandiseDelta: total, cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: p.note, lines }); detail = p.note; break;
+    }
+    case 'manager.deposit': {
+      const p = command.payload; dateValid(p.date); integer(p.amount, 'Dépôt'); ensure(p.amount > 0 && p.note.trim().length >= 3, 'Indiquez un montant et une référence.'); ensure(p.method === 'cash' || p.method === 'momo', 'Choisissez le mode du dépôt.'); ensure(!data.closures.some(c => c.date === p.date), 'Journée déjà clôturée.');
+      const managerId = profile.role === 'manager' ? profile.id : p.managerId; const b = managerBalance(data, managerId);
+      ensure(p.amount <= b[p.method], 'Le dépôt dépasse les fonds de ce mode de paiement enregistrés au comptoir.');
+      data.managerLedger ||= []; data.managerLedger.push({ id: p.id, managerId, date: p.date, kind: 'deposit', merchandiseDelta: 0, cashDelta: p.method === 'cash' ? -p.amount : 0, momoDelta: p.method === 'momo' ? -p.amount : 0, employeeDebt: 0, note: p.note }); detail = p.note; break;
+    }
+    case 'manager.inventory': {
+      const p = command.payload; dateValid(p.date); integer(p.actual, 'Valeur comptée'); ensure(p.note.trim().length >= 3, 'Expliquez le comptage.'); ensure(!data.closures.some(c => c.date === p.date), 'Journée déjà clôturée.');
+      const managerId = profile.role === 'manager' ? profile.id : p.managerId; const expected = managerBalance(data, managerId).merchandise;
+      data.managerInventories ||= []; data.managerInventories.push({ id: p.id, managerId, date: p.date, expected, actual: p.actual, gap: p.actual - expected, note: p.note }); detail = p.note; break;
+    }
+    case 'manager.reverse': {
+      const entry = (data.managerLedger || []).find(e => e.id === command.payload.id); ensure(entry && ['entrust', 'deposit'].includes(entry.kind), 'Seules les remises et dépôts peuvent être annulés ici.');
+      ensure(command.payload.reason.trim().length >= 5 && !(data.managerLedger || []).some(e => e.reversalOf === entry.id), 'Motif obligatoire ou opération déjà annulée.');
+      ensure(!data.closures.some(c => c.date === entry.date), 'La journée de cette opération est clôturée.');
+      const b = managerBalance(data, entry.managerId); ensure(b.merchandise >= entry.merchandiseDelta, 'Marchandise déjà consommée : régularisation nécessaire.');
+      if (entry.kind === 'entrust'&&!modern) for (const l of entry.lines || []) { const product = productOf(data, l.productId); const q = l.quantity * (product.stockUnit === 'case' ? 1 : product.pack); product.stock += q; data.movements.push({ id: uid(), date: today(), productId: product.id, quantity: q, type: 'reversal', note: command.payload.reason }); }
+      data.managerLedger!.push({ ...entry, id: uid(), date: today(), kind: 'reversal', merchandiseDelta: -entry.merchandiseDelta, cashDelta: -entry.cashDelta, momoDelta: -entry.momoDelta, employeeDebt: 0, reversalOf: entry.id, note: command.payload.reason }); detail = command.payload.reason; break;
+    }
   }
   data.audit.unshift({ id: uid(), date: now, actor: profile.name, action: command.type, detail });
   return data;

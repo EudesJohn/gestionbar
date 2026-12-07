@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { applyCommand, managerBalance } from '../src/lib/domain';
+import { applyLocalCommand, projectPending, referenceForDebt, resolveCommand } from '../src/lib/offline';
+import { emptyData } from '../src/lib/seed';
+import { today } from '../src/lib/format';
+import type { Command, Profile, QueuedCommand, Sheet } from '../src/types';
+
+const admin: Profile = { id: 'admin', name: 'Admin', role: 'admin' };
+const manager: Profile = { id: 'manager', name: 'Gérant', role: 'manager' };
+const queued = (command: Command, id = crypto.randomUUID()): QueuedCommand => ({ id, command, createdAt: new Date().toISOString() });
+function fixture() {
+  const data = emptyData(); data.securityVersion = 1;
+  data.products.push({ id: 'product', name: 'Casier', category: 'Locale', stock: 100, threshold: 2, cost: 4000, price: 6000, pack: 1, stockUnit: 'case' });
+  data.employees.push({ id: 'employee', name: 'Rose Test', salary: 30000, hiredOn: today(), phone: '', sponsor: '', color: '#ddd', restDay: 0, status: 'active' });
+  return data;
+}
+function sheet(): Sheet {
+  return { id: crypto.randomUUID(), employeeId: 'employee', managerId: manager.id, mode: 'amount', merchandiseValue: 60000, importedValue: null, date: today(), lines: [], cash: 50000, momo: 5000, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '', clientCredits: [{ client: 'Client Test', contact: '', amount: 2000 }], note: '', shortage: 0, status: 'validated', createdAt: '' };
+}
+describe('offline business operations and ordered synchronization', () => {
+  it('chains stock, custody, sale, repayment, deposit, payroll and closure locally without mutating the server snapshot', () => {
+    const source = fixture();
+    const items: QueuedCommand[] = [
+      queued({ type: 'stock.supply', payload: { productId: 'product', quantity: 5, date: today(), note: 'Livraison test' } }),
+      queued({ type: 'manager.entrust', payload: { id: crypto.randomUUID(), managerId: manager.id, date: today(), note: 'Remise test', lines: [{ productId: 'product', quantity: 10 }] } }),
+      queued({ type: 'sheet.create', payload: sheet() }),
+    ];
+    let local = projectPending(source, items, admin).data;
+    const debt = local.debts.find(d => d.kind === 'credit')!;
+    items.push({ ...queued({ type: 'debt.settle', payload: { id: debt.id, amount: 1000, method: 'cash', date: today(), note: 'Reçu client' } }), debtReference: referenceForDebt(local, debt) });
+    items.push(queued({ type: 'manager.deposit', payload: { id: crypto.randomUUID(), managerId: manager.id, date: today(), note: 'Dépôt test', method: 'cash', amount: 20000 } }));
+    items.push(queued({ type: 'payroll.pay', payload: { employeeId: 'employee', month: today().slice(0, 7), bonus: 0 } }));
+    items.push(queued({ type: 'day.close', payload: { date: today(), note: 'Fin de journée test' } }));
+    const result = projectPending(source, items, admin); local = result.data;
+    expect(result.blocked).toBeUndefined();
+    expect(local.products[0].stock).toBe(95);
+    expect(local.sheets).toHaveLength(1);
+    expect(local.debts.every(d => d.balance === 0)).toBe(true);
+    expect(managerBalance(local, manager.id)).toMatchObject({ merchandise: 0, cash: 31000, momo: 5000 });
+    expect(local.payrolls[0].net).toBe(26000);
+    expect(local.closures).toHaveLength(1);
+    expect(source.products[0].stock).toBe(100); expect(source.sheets).toHaveLength(0);
+    expect(projectPending(source, items, admin)).toEqual(result);
+  });
+  it('resolves a repayment onto the server-generated debt ID and keeps the exact request on retry', () => {
+    const source = fixture();
+    const custody = queued({ type: 'manager.entrust', payload: { id: crypto.randomUUID(), managerId: manager.id, date: today(), note: 'Remise test', lines: [{ productId: 'product', quantity: 10 }] } });
+    const sale = queued({ type: 'sheet.create', payload: sheet() });
+    const local = projectPending(source, [custody, sale], admin).data;
+    const debt = local.debts.find(d => d.kind === 'credit')!;
+    const payment = { ...queued({ type: 'debt.settle', payload: { id: debt.id, amount: 1000, method: 'cash', date: today(), note: '' } }), debtReference: referenceForDebt(local, debt) };
+    let remote = applyCommand(source, custody.command, admin);
+    remote = applyCommand(remote, sale.command, admin);
+    // PostgreSQL includes a trailing separator for customers with no contact.
+    const remoteDebt = remote.debts.find(d => d.kind === 'credit')!; remoteDebt.note += ' · ';
+    const resolved = resolveCommand(payment, remote);
+    expect(resolved.payload).toMatchObject({ id: remoteDebt.id });
+    expect(remoteDebt.id).not.toBe(debt.id);
+    expect(applyLocalCommand(remote, payment, admin).debts.find(d => d.id === remoteDebt.id)?.balance).toBe(1000);
+    expect(resolveCommand({ ...payment, serverCommand: resolved }, emptyData())).toEqual(resolved);
+  });
+  it('stops dependent projections at a refused operation and never spends unavailable stock', () => {
+    const source = fixture();
+    const items = [queued({ type: 'stock.supply', payload: { productId: 'product', quantity: 5, date: today(), note: 'Livraison' } }), queued({ type: 'stock.inventory', payload: { productId: 'product', actual: 1, date: today(), note: 'Comptage' } })];
+    items[0].error = 'Opération refusée par le serveur';
+    expect(projectPending(source, items, admin)).toMatchObject({ data: { products: [{ stock: 100 }] }, blocked: { id: items[0].id } });
+    delete items[0].error;
+    const tooMuch = queued({ type: 'manager.entrust', payload: { id: crypto.randomUUID(), managerId: manager.id, date: today(), note: 'Remise', lines: [{ productId: 'product', quantity: 101 }] } });
+    expect(projectPending(source, [tooMuch], admin).blocked?.error).toContain('Stock insuffisant');
+    expect(projectPending(source, items, manager).blocked?.error).toContain('rôle');
+  });
+});

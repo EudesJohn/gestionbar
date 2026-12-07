@@ -1,0 +1,90 @@
+import { ActionButton } from './Help';
+import { useState } from 'react';
+import { Banknote, ClipboardCheck, Package, Plus, Undo2, Wallet } from 'lucide-react';
+import { useStore } from '../store';
+import { managerBalance } from '../lib/domain';
+import { dateLabel, fcfa, money, today, uid } from '../lib/format';
+import type { Command } from '../types';
+import { Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, PageTitle, SectionTitle, Select, Stat } from './ui';
+import { custodyValue,quantityLabel } from '../lib/business';
+import { QuantityInput } from './BottleStockPages';
+
+const amountInput = { type: 'number', min: 0, max: 1000000000, step: 1, inputMode: 'numeric' } as const;
+const labels = { entrust: 'Marchandise confiée', sales: 'Fiche serveuse', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse' };
+
+export function ManagerAccount({ notify }: { notify: (message: string) => void }) {
+  const { data, profile, profiles } = useStore();
+  const managers = profiles.filter(p => p.role === 'manager');
+  const [managerId, setManagerId] = useState(profile?.role === 'manager' ? profile.id : managers[0]?.id || '');
+  const [modal, setModal] = useState<'entrust' | 'deposit' | 'inventory' | null>(null);
+  const [reverse, setReverse] = useState('');
+  const balance = managerBalance(data, managerId);
+  const entries = (data.managerLedger || []).filter(e => e.managerId === managerId);
+  const inventories = (data.managerInventories || []).filter(i => i.managerId === managerId);
+  return <>
+    <PageTitle eyebrow="LE COMPTOIR, EN VALEUR" title="Compte du gérant" description="Marchandise confiée au prix de vente, fonds encaissés et dépôts au promoteur."
+      actions={<>{profile?.role === 'admin' && <Button icon={Package} disabled={!managerId} onClick={() => setModal('entrust')}>Confier des casiers</Button>}<Button variant="secondary" icon={Banknote} disabled={!managerId} onClick={() => setModal('deposit')}>Enregistrer un dépôt</Button><Button variant="secondary" icon={ClipboardCheck} disabled={!managerId} onClick={() => setModal('inventory')}>Inventaire en valeur</Button></>} />
+    {profile?.role === 'admin' && <div className="manager-picker"><Field label="Compte à consulter"><Select value={managerId} onChange={e => setManagerId(e.target.value)}><option value="">Choisir le gérant</option>{managers.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}</Select></Field></div>}
+    {!managerId && <Empty title="Créez d’abord le compte du gérant" text="Dans Paramètres → Comptes & rôles, créez un utilisateur avec le rôle Gérant. Vous pourrez ensuite lui confier la marchandise." />}
+    <div className="stats-grid">
+      <Stat label="Marchandise encore au comptoir" value={money(balance.merchandise)} icon={Package} />
+      <Stat label="Cash détenu par le gérant" value={money(balance.cash)} icon={Banknote} color="blue" />
+      <Stat label="Momo détenu par le gérant" value={money(balance.momo)} icon={Wallet} color="purple" />
+      <Stat label="Valeur totale à justifier" value={money(balance.total)} icon={ClipboardCheck} color="orange" />
+    </div>
+    <div className="info-box"><ClipboardCheck size={20} /><p>{data.featureVersion===4?'La remise au gérant transfère la responsabilité de la marchandise en valeur. Le stock physique du bar ne diminue que lors des ventes détaillées ou du comptage.':'Une remise de 10 casiers au prix de vente de 6 000 FCFA ajoute 60 000 FCFA.'} Une fiche ajoute seulement le cash et le Momo réellement reçus. Les manquants et crédits sont suivis sur la serveuse. Un dépôt retire les fonds déjà encaissés.</p></div>
+    <section className="panel secondary-section"><SectionTitle title="Historique du compte" description="Chaque opération reste enregistrée. Une correction passe par une écriture inverse." />
+      <div className="table-scroll secondary-section"><table><thead><tr><th>Date</th><th>Opération / référence</th><th className="numeric">Marchandise</th><th className="numeric">Cash</th><th className="numeric">Momo</th><th className="numeric">Dette serveuse</th><th /></tr></thead><tbody>
+        {[...entries].reverse().map(entry => <tr key={entry.id}><td>{dateLabel(entry.date, { day: 'numeric', month: 'short' })}</td><td><strong>{labels[entry.kind]}</strong><small className="cell-note">{entry.note}</small>{entry.lines?.map(line => <small className="cell-note" key={line.productId}>{data.products.find(p => p.id === line.productId)?.name} : {line.quantity} {line.stockUnit==='bottle'?'bouteilles / unités':'casier(s)'} × {fcfa(line.price)}</small>)}</td>
+          <td className="numeric">{entry.merchandiseDelta > 0 ? '+' : ''}{money(entry.merchandiseDelta)}</td><td className="numeric">{entry.cashDelta > 0 ? '+' : ''}{money(entry.cashDelta)}</td><td className="numeric">{entry.momoDelta > 0 ? '+' : ''}{money(entry.momoDelta)}</td><td className="numeric orange-text">{entry.employeeDebt ? fcfa(entry.employeeDebt) : '—'}</td>
+          <td>{profile?.role === 'admin' && ['entrust', 'deposit'].includes(entry.kind) && !entries.some(e => e.reversalOf === entry.id) && <ActionButton className="icon-button" aria-label={`Annuler ${labels[entry.kind]} du ${entry.date}`} onClick={() => setReverse(entry.id)}><Undo2 size={17} /></ActionButton>}</td></tr>)}
+      </tbody></table></div>{!entries.length && <Empty title="Aucune marchandise confiée" text="Les remises en casiers, les fiches des serveuses, les dépôts et les remboursements apparaîtront ici." />}
+    </section>
+    <section className="panel secondary-section"><SectionTitle title="Inventaires du comptoir en valeur" description="Comparaison au prix de vente. Un écart est signalé pour vérification ; il ne modifie pas silencieusement le compte ni le salaire d’une serveuse." />
+      <div className="table-scroll secondary-section"><table><thead><tr><th>Date</th><th className="numeric">Valeur attendue</th><th className="numeric">Valeur comptée</th><th className="numeric">Écart</th><th>Observation</th></tr></thead><tbody>{[...inventories].reverse().map(i => <tr key={i.id}><td>{dateLabel(i.date)}</td><td className="numeric">{fcfa(i.expected)}</td><td className="numeric">{fcfa(i.actual)}</td><td className="numeric"><Badge tone={i.gap ? 'orange' : 'green'}>{i.gap > 0 ? '+' : ''}{fcfa(i.gap)}</Badge></td><td>{i.note}</td></tr>)}</tbody></table></div>{!inventories.length && <p className="panel-note">Aucun inventaire en valeur enregistré pour ce compte.</p>}
+    </section>
+    {modal && <ManagerOperation type={modal} managerId={managerId} close={() => setModal(null)} notify={notify} />}
+    {reverse && <ReverseEntry id={reverse} close={() => setReverse('')} notify={notify} />}
+  </>;
+}
+
+function ManagerOperation({ type, managerId, close, notify }: { type: 'entrust' | 'deposit' | 'inventory'; managerId: string; close: () => void; notify: (message: string) => void }) {
+  const { data, execute } = useStore();
+  const [lines, setLines] = useState<{ productId: string; quantity: number }[]>([]);
+  const [value, setValue] = useState(0); const [method, setMethod] = useState<'cash' | 'momo'>('cash'); const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const balance = managerBalance(data, managerId);
+  const total = lines.reduce((sum, line) => { const p = data.products.find(p => p.id === line.productId); return sum + (p?(data.featureVersion===4?custodyValue(p,line.quantity):line.quantity*p.price*(p.stockUnit === 'case' ? 1 : p.pack)):0); }, 0);
+  return <Modal title={type === 'entrust' ? 'Confier des casiers au gérant' : type === 'deposit' ? 'Dépôt au promoteur' : 'Inventaire du comptoir en valeur'} description={type === 'entrust' ? 'Valeur calculée au prix de vente. La marchandise sort du stock central une seule fois.' : type === 'deposit' ? 'Argent déjà encaissé, effectivement remis ou transféré au promoteur.' : 'Saisissez la valeur de vente de la marchandise réellement restante.'} onClose={() => !busy && close()} wide={type === 'entrust'}>
+    <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try {
+      const shared = { id: uid(), managerId, date: today(), note };
+      const command: Command = type === 'entrust' ? { type: 'manager.entrust', payload: { ...shared, lines } } : type === 'deposit' ? { type: 'manager.deposit', payload: { ...shared, amount: value, method } } : { type: 'manager.inventory', payload: { ...shared, actual: value } };
+      const result = await execute(command); notify(result === 'queued' ? 'Opération conservée en attente de confirmation.' : 'Compte du gérant mis à jour.'); close();
+    } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}>
+      <div className="modal-body">
+        {type === 'entrust' ? <>
+          {lines.map((line, i) => <div className="form-grid" key={i}>
+            <Field label={`Produit ${i + 1}`}><Select value={line.productId} required onChange={e => setLines(rows => rows.map((r, n) => n === i ? { ...r, productId: e.target.value } : r))}>{data.products.filter(p => p.id === line.productId || !lines.some(l => l.productId === p.id)).map(p => <option value={p.id} key={p.id}>{p.name} · {data.featureVersion===4?quantityLabel(p):`${fcfa(p.price * (p.stockUnit === 'case' ? 1 : p.pack))} / casier`}</option>)}</Select></Field>
+            {data.featureVersion===4?<QuantityInput product={data.products.find(p=>p.id===line.productId)!} value={line.quantity} label={`Remise ${i+1}`} onChange={quantity=>setLines(rows=>rows.map((r,n)=>n===i?{...r,quantity}:r))}/>:<Field label={`Nombre de casiers ${i + 1}`}><Input {...amountInput} min={1} max={100000} value={line.quantity} onChange={e => setLines(rows => rows.map((r, n) => n === i ? { ...r, quantity: Number(e.target.value) } : r))} required /></Field>}
+          </div>)}
+          <Button type="button" variant="secondary" icon={Plus} disabled={lines.length >= data.products.length} onClick={() => { const p = data.products.find(p => p.stock > 0 && !lines.some(l => l.productId === p.id)); if (p) setLines(rows => [...rows, { productId: p.id, quantity: 1 }]); }}>Ajouter un produit à confier</Button>
+          {!!lines.length && <Button type="button" variant="ghost" onClick={() => setLines(rows => rows.slice(0, -1))}>Retirer la dernière ligne</Button>}
+          <div className="calculation-result"><span>Valeur ajoutée au compte du gérant</span><strong>{fcfa(total)}</strong></div>
+        </> : <>
+          <div className="mini-totals"><span>{type === 'inventory' ? 'Marchandise attendue' : 'Cash disponible'}<strong>{fcfa(type === 'inventory' ? balance.merchandise : balance.cash)}</strong></span>{type === 'deposit' && <span>Momo disponible<strong>{fcfa(balance.momo)}</strong></span>}</div>
+          {type === 'deposit' && <Field label="Mode du dépôt"><Select value={method} onChange={e => setMethod(e.target.value as 'cash' | 'momo')}><option value="cash">Cash</option><option value="momo">Mobile Money</option></Select></Field>}
+          <Field label={type === 'inventory' ? 'Valeur de vente réellement comptée (FCFA)' : 'Montant effectivement déposé (FCFA)'}><Input {...amountInput} min={type === 'deposit' ? 1 : 0} value={value} onChange={e => setValue(Number(e.target.value))} required /></Field>
+          {type === 'inventory' && <div className="calculation-result"><span>Écart de valeur</span><strong>{fcfa(value - balance.merchandise)}</strong></div>}
+        </>}
+        <Field label={type === 'deposit' ? 'Référence / destinataire du dépôt' : 'Référence / observation'}><Input value={note} onChange={e => setNote(e.target.value)} minLength={3} required placeholder="Une référence claire pour conserver la preuve" /></Field>
+        <ErrorMessage error={error} />
+      </div><FormFooter busy={busy} onClose={close} label={type === 'inventory' ? 'Enregistrer le comptage' : 'Valider l’opération'} />
+    </form>
+  </Modal>;
+}
+function ReverseEntry({ id, close, notify }: { id: string; close: () => void; notify: (message: string) => void }) {
+  const { execute } = useStore(); const [reason, setReason] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  return <Modal title="Corriger une opération du compte" description="L’original sera conservé. La correction ajoute une écriture inverse avec un motif." onClose={() => !busy && close()}>
+    <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try { await execute({ type: 'manager.reverse', payload: { id, reason } }); notify('Écriture inverse enregistrée.'); close(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}><div className="modal-body"><Field label="Motif de correction"><Input value={reason} onChange={e => setReason(e.target.value)} required minLength={5} /></Field><ErrorMessage error={error} /></div><FormFooter busy={busy} onClose={close} label="Confirmer l’écriture inverse" /></form>
+  </Modal>;
+}

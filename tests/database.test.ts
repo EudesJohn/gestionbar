@@ -30,6 +30,7 @@ beforeAll(async () => {
   await db.exec(await readFile(new URL('../supabase/migrations/202611160003_remove_entry_role.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../supabase/migrations/202611160004_security_hardening.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../supabase/migrations/202611160005_admin_credentials.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/202611170007_disable_mfa_temporarily.sql', import.meta.url), 'utf8'));
   for (const id of [admin,manager,entry]) { const session = randomUUID(); sessions.set(id,session); await db.query('insert into auth.sessions(id,user_id) values($1,$2)',[session,id]); }
   date = (await db.query<{ date: string }>("select to_char(public.local_day(),'YYYY-MM-DD') as date")).rows[0].date;
   await db.exec('set role authenticated'); await user(admin);
@@ -116,13 +117,12 @@ describe.sequential('PostgreSQL transactions and authorization', () => {
     await expect(command('sheet.reverse', { id: state.data.sheets[0].id, reason: 'Correction après clôture' })).rejects.toThrow();
     expect(state.data.audit.length).toBeGreaterThan(5);
   });
-  it('allows setup status but no business data or commands without MFA', async () => {
+  it('allows password sessions while keeping role and session checks active', async () => {
     await user(admin, 'aal1');
-    const status = await db.query<{ result: { securityVersion: number } }>('select public.get_security_status() as result');
-    expect(status.rows[0].result.securityVersion).toBe(1);
-    await expect(snapshot()).rejects.toThrow('MFA_REQUIRED');
-    await expect(command('employee.salary', { id: employee, salary: 1 })).rejects.toThrow('MFA_REQUIRED');
-    await expect(db.query('select public.authorize_account_creation()')).rejects.toThrow('MFA_REQUIRED');
+    const status = await db.query<{ result: { securityVersion: number; mfaRequired: boolean } }>('select public.get_security_status() as result');
+    expect(status.rows[0].result).toMatchObject({ securityVersion: 1, mfaRequired: false });
+    expect((await snapshot()).profile.role).toBe('admin');
+    await command('employee.salary', { id: employee, salary: 30000 });
     await user(admin);
   });
   it('rate limits account creation in a committed server-side window', async () => {

@@ -64,4 +64,17 @@ describe('chart data reflects the validated financial history', () => {
     expect(datesBetween('2026-02-30', '2026-03-01')).toEqual([]);
     expect(() => analyze(fixture(), '2026-11-17', '2026-11-01')).toThrow('période valide');
   });
+  it('distinguishes unknown imported sales from zero and does not assign global entries to products', () => {
+    const data = fixture();
+    data.sheets = [
+      sheet('a', '2026-11-10', 0, { mode: 'amount', lines: [], merchandiseValue: 100000, importedValue: 20000, cash: 80000, momo: 15000, shortage: 5000 }),
+      sheet('b', '2026-11-11', 0, { mode: 'amount', lines: [], merchandiseValue: 60000, importedValue: null, cash: 60000 }),
+      sheet('c', '2026-11-12', 0, { mode: 'amount', lines: [], merchandiseValue: 10000, importedValue: 0, cash: 10000 }),
+    ];
+    const report = analyze(data, '2026-11-10', '2026-11-12');
+    expect(report.totals.sales).toBe(170000); expect(report.totals.cash + report.totals.momo).toBe(165000);
+    expect(report.importedSales).toBe(20000); expect(report.importedUnknown).toBe(60000);
+    expect(report.marginAvailable).toBe(false); expect(report.products).toEqual([]);
+    expect(report.employees[0].shortageRate).toBeCloseTo(5000 / 170000 * 100);
+  });
 });

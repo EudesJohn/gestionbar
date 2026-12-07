@@ -1,5 +1,6 @@
 export const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 export const SESSION_LIMIT_MS = 8 * 60 * 60 * 1000;
+export const OFFLINE_ACCESS_MS = 30 * 24 * 60 * 60 * 1000;
 const METHODS = new Set(['password', 'totp', 'webauthn']);
 
 // UI helper only. The signed JWT and auth.sessions are independently verified by PostgreSQL.
@@ -12,7 +13,7 @@ export function sessionDeadline(token: string): number {
 }
 
 export function safeError(message: string): string {
-  if (/MFA_REQUIRED/.test(message)) return 'Une double authentification est nécessaire pour continuer.';
+  if (/MFA_REQUIRED/.test(message)) return 'La session de sécurité doit être actualisée avant de continuer.';
   if (/SESSION_EXPIRED|SESSION_REVOKED/.test(message)) return 'Votre session a expiré. Reconnectez-vous.';
   if (/RATE_LIMITED/.test(message)) return 'Trop de demandes. Patientez avant de réessayer.';
   if (/PGRST|relation|schema cache|does not exist|permission denied|syntax error|violates|constraint/i.test(message)) return 'L’opération est indisponible. Vérifiez les données ou contactez l’administrateur.';

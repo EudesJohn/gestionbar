@@ -53,7 +53,7 @@ export function AdminCredentials({ notify }: { notify: (message: string) => void
     finally { setBusy(null); }
   };
   return <>
-    <div className="info-box"><ShieldCheck size={20} /><p>Ces réglages concernent votre compte administrateur et nécessitent une session avec double authentification. Votre mot de passe actuel est demandé pour modifier l’e-mail ou le mot de passe.</p></div>
+    <div className="info-box"><ShieldCheck size={20} /><p>Ces réglages concernent votre compte administrateur et nécessitent une session active. Votre mot de passe actuel est demandé pour modifier l’e-mail ou le mot de passe.</p></div>
     {demo && <div className="status-banner secondary-section"><Badge tone="orange">Démonstration</Badge>Le compte réel se modifie sur le site connecté.</div>}
     <ErrorMessage error={error} />
     {message && <div className="success-box" role="status">{message}</div>}
