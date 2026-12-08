@@ -39,7 +39,7 @@ export interface Payroll {
 }
 export interface Audit { id: string; date: string; actor: string; action: string; detail: string }
 export interface Closure { id: string; date: string; closedAt: string; note: string }
-export interface CustodyLine { productId: string; quantity: number; price: number; stockUnit: 'case' | 'bottle' }
+export interface CustodyLine { productId: string; quantity: number; price: number; stockUnit: 'case' | 'bottle'; pack?: number; casePrice?: number | null; amount?: number }
 export interface ManagerEntry {
   id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'deposit' | 'repayment' | 'reversal';
   merchandiseDelta: number; cashDelta: number; momoDelta: number; employeeDebt: number;

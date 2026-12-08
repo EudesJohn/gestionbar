@@ -1,7 +1,7 @@
-import { ActionButton } from '../Help';
+import { ActionButton, HelpDisclosure } from '../Help';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { BarChart3, ChevronDown, MousePointer2 } from 'lucide-react';
+import { BarChart3, MousePointer2 } from 'lucide-react';
 import { fcfa, money, dateLabel } from '../../lib/format';
 import { percentage, shortAmount } from '../../lib/analytics';
 import type { ChartPoint, Series } from '../../lib/analytics';
@@ -18,15 +18,16 @@ function NoChart({ text }: { text: string }) { return <div className="chart-empt
 function usePlotWidth() {
   const ref = useRef<HTMLDivElement>(null); const [width, setWidth] = useState(500);
   useEffect(() => {
-    if (!ref.current) return;
-    const update = () => setWidth(Math.max(200, Math.floor(ref.current!.getBoundingClientRect().width)));
-    update(); const observer = new ResizeObserver(update); observer.observe(ref.current);
-    return () => observer.disconnect();
+    const element = ref.current; if (!element) return;
+    let active = true;
+    const update = () => { if (active) setWidth(Math.max(200, Math.floor(element.getBoundingClientRect().width))); };
+    update(); const observer = new ResizeObserver(update); observer.observe(element);
+    return () => { active = false; observer.disconnect(); };
   }, []);
   return { ref, width };
 }
 function ChartNumbers({ title, points, series, format }: { title: string; points: ChartPoint[]; series: Series[]; format: (n: number) => string }) {
-  return <details className="chart-numbers"><summary>Voir les chiffres<ChevronDown size={14} /></summary><div className="table-scroll"><table><caption className="sr-only">{title}</caption><thead><tr><th>Période</th>{series.map(s => <th key={s.label} className="numeric">{s.label}</th>)}</tr></thead><tbody>{points.map((p, i) => <tr key={i}><th scope="row">{p.detail || p.label}</th>{series.map((s, j) => <td className="numeric" key={s.label}>{format(p.values[j] || 0)}</td>)}</tr>)}</tbody></table></div></details>;
+  return <HelpDisclosure className="chart-numbers" title="Voir les chiffres" help="Ouvre ou referme le tableau des valeurs exactes de ce graphique. Toutes les séries y restent disponibles, même si une légende est masquée."><div className="table-scroll"><table><caption className="sr-only">{title}</caption><thead><tr><th>Période</th>{series.map(s => <th key={s.label} className="numeric">{s.label}</th>)}</tr></thead><tbody>{points.map((p, i) => <tr key={i}><th scope="row">{p.detail || p.label}</th>{series.map((s, j) => <td className="numeric" key={s.label}>{format(p.values[j] || 0)}</td>)}</tr>)}</tbody></table></div></HelpDisclosure>;
 }
 
 export function TimeChart({ title, points, series, variant = 'area', emptyText = 'Validez une fiche pour voir apparaître la courbe.', hasData = true, unit = 'FCFA' }: { title: string; points: ChartPoint[]; series: Series[]; variant?: 'area' | 'line' | 'bars'; emptyText?: string; hasData?: boolean; unit?: string }) {
@@ -58,7 +59,7 @@ export function TimeChart({ title, points, series, variant = 'area', emptyText =
     return Math.max(0, Math.min(points.length - 1, variant === 'bars' ? Math.floor(offset * points.length) : Math.round(offset * (points.length - 1))));
   };
   return <>
-    <div className="visual-legend">{series.map(s => <ActionButton type="button" key={s.label} aria-pressed={!hidden.includes(s.label)} onClick={() => toggle(s.label)}><i style={{ background: s.color }} className={s.dashed ? 'dashed-dot' : ''} />{s.label}</ActionButton>)}</div>
+    <div className="visual-legend">{series.map(s => <ActionButton type="button" key={s.label} help={{ title: s.label, body: `Masque ou réaffiche la série « ${s.label} » sur ce graphique. Au moins une série reste visible. Le tableau Voir les chiffres conserve les valeurs de toutes les séries.`, section: 'reports' }} aria-pressed={!hidden.includes(s.label)} onClick={() => toggle(s.label)}><i style={{ background: s.color }} className={s.dashed ? 'dashed-dot' : ''} />{s.label}</ActionButton>)}</div>
     <div className="visual-plot" ref={ref}>
       {!hasData || !points.length ? <NoChart text={emptyText} /> : <div tabIndex={0} role="group" aria-label={`${title}. Utilisez les flèches gauche et droite pour consulter les valeurs.`} onKeyDown={keyboard} onBlur={() => setActive(null)} onPointerLeave={e => { if (e.pointerType === 'mouse') setActive(null); }}
         onPointerMove={e => { if (e.pointerType === 'mouse') setActive(pointAt(e.clientX, e.currentTarget.getBoundingClientRect())); }}
@@ -100,7 +101,7 @@ export function DonutChart({ title, slices, emptyText, centerLabel = 'FCFA' }: {
           opacity={!selected || selected === slice.label ? 1 : .4} onPointerEnter={e => { if (e.pointerType === 'mouse') setSelected(slice.label); }} onPointerLeave={e => { if (e.pointerType === 'mouse') setSelected(null); }} onClick={() => setSelected(slice.label)}><title>{slice.label} : {fcfa(slice.value)} ({percentage(slice.value / total * 100)})</title></circle>;
       })}
     </svg><div className="donut-center"><span>{active ? active.label : 'Total'}</span><strong>{money(active?.value ?? total)}</strong><small>{centerLabel}</small></div></div>
-    <div className="donut-key">{slices.map(slice => <ActionButton type="button" key={slice.label} aria-pressed={selected === slice.label} onClick={() => setSelected(slice.label)} onFocus={() => setSelected(slice.label)} onBlur={() => setSelected(null)}>
+    <div className="donut-key">{slices.map(slice => <ActionButton type="button" key={slice.label} help={{ title: slice.label, body: `Met en évidence « ${slice.label} » dans la répartition et affiche son montant au centre du graphique. Le pourcentage compare cette part au total du panneau.`, section: 'reports' }} aria-pressed={selected === slice.label} onClick={() => setSelected(slice.label)} onFocus={() => setSelected(slice.label)} onBlur={() => setSelected(null)}>
       <i style={{ background: slice.color }} /><span>{slice.label}<small>{percentage(slice.value / total * 100)}</small></span><strong>{money(slice.value)} <small>F</small></strong>
     </ActionButton>)}</div>
   </div>;
@@ -127,7 +128,7 @@ export function ActivityCalendar({ days }: { days: { date: string; sales: number
     <div className="activity-cells">{Array.from({ length: offset }, (_, i) => <span key={`blank-${i}`} />)}{days.map(day => {
       const level = !day.records ? 0 : day.sales === 0 ? 1 : Math.max(1, Math.ceil(day.sales / max * 4));
       const label = `${dateLabel(day.date)} : ${day.records ? `${fcfa(day.sales)}, ${day.records} fiche(s)` : 'aucune fiche'}`;
-      return <ActionButton key={day.date} type="button" className={`activity-cell activity-level-${level}`} aria-label={label} title={label} aria-pressed={selected === day.date} onFocus={() => setSelected(day.date)} onClick={() => setSelected(day.date)} onPointerEnter={e => { if (e.pointerType === 'mouse') setSelected(day.date); }}>{Number(day.date.slice(8))}{(day.date.slice(8) === '01' || day.date === days[0].date) && <small>{dateLabel(day.date, { month: 'short' })}</small>}</ActionButton>;
+      return <ActionButton key={day.date} type="button" className={`activity-cell activity-level-${level}`} help={{ title: label, body: 'Sélectionne ce jour pour lire ses ventes et son nombre de fiches sous le calendrier. Une couleur plus soutenue indique davantage de ventes ; une case sans fiche ne constitue pas une vente nulle déclarée.', section: 'reports' }} aria-label={label} title={label} aria-pressed={selected === day.date} onFocus={() => setSelected(day.date)} onClick={() => setSelected(day.date)} onPointerEnter={e => { if (e.pointerType === 'mouse') setSelected(day.date); }}>{Number(day.date.slice(8))}{(day.date.slice(8) === '01' || day.date === days[0].date) && <small>{dateLabel(day.date, { month: 'short' })}</small>}</ActionButton>;
     })}</div>
     <div className="activity-scale"><span>Aucune fiche</span>{[0, 1, 2, 3, 4].map(n => <i key={n} className={`activity-level-${n}`} />)}<span>Ventes élevées</span></div>
     <div className="activity-readout" aria-live="polite">{active ? <><strong>{dateLabel(active.date, { weekday: 'long', day: 'numeric', month: 'long' })}</strong><span>{active.records ? `${fcfa(active.sales)} · ${active.records} fiche(s)` : 'Aucune fiche enregistrée'}</span></> : <span>Sélectionnez un jour pour consulter son activité.</span>}</div>

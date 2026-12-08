@@ -32,7 +32,7 @@ Les étapes, migrations à appliquer et choix de calcul sont décrits dans [docs
 
 Le manuel complet est accessible dans l’application depuis **Aide & prise en main**, ainsi qu’en [HTML](public/manuel-utilisation.html) et en [PDF](public/manuel-utilisation.pdf). Les petites ampoules expliquent les actions, champs et indicateurs sans déclencher l’opération voisine. Les 15 chapitres et les documents exportés partagent le contenu de `src/content/user-guide.json` ; régénération : `npm run build:manual`.
 
-Le [fichier SQL complet prêt à exécuter](supabase/livraison_complete.sql) regroupe les migrations 006 à 012 pour une base existante avec 001 à 005. Voir [les instructions Supabase](docs/EXECUTER_SQL.md). Régénération : `npm run build:sql` ; vérification locale : `npm run test:sql`.
+Le [fichier SQL complet prêt à exécuter](supabase/livraison_complete.sql) regroupe les migrations 006 à 013 pour une base existante avec 001 à 005. Le [correctif 013](supabase/migrations/202612080013_live_qa_corrections.sql) peut aussi être exécuté seul sur une base déjà à 012. Voir [les instructions Supabase](docs/EXECUTER_SQL.md). Régénération : `npm run build:sql` ; vérification locale : `npm run test:sql`.
 
 ```powershell
 npm run test:e2e -- --workers=2

@@ -7,6 +7,6 @@ export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/
 export const shiftDate = (date: string, days: number) => {
   const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10);
 };
-export const dateLabel = (date: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' }) => new Date(`${date.slice(0, 10)}T12:00:00Z`).toLocaleDateString('fr-FR', options);
+export const dateLabel = (date: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' }) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T12:00:00Z` : date).toLocaleDateString('fr-FR', { timeZone: 'Africa/Porto-Novo', ...options });
 export const monthLabel = (month: string) => dateLabel(`${month}-01`, { month: 'long', year: 'numeric' });
 export const shortName = (name: string) => name.split(' ')[0];

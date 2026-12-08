@@ -44,7 +44,7 @@ export default defineConfig(({ mode }) => {
       },
     }),
   ],
-  server: { port: 5173, strictPort: true },
+  server: { port: 5173, strictPort: true, watch: { ignored: ['**/.local/**', '**/test-results/**', '**/playwright-report/**'] } },
   build: { chunkSizeWarningLimit: 1000 },
   };
 });

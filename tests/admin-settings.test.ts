@@ -6,6 +6,7 @@ import handler from '../api/admin-settings';
 vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn() }));
 const getUser = vi.fn(); const signIn = vi.fn(); const signOut = vi.fn(); const rpc = vi.fn(); const single = vi.fn(); const requestAuth = vi.fn();
 const updateProfile = vi.fn(); const updateEq = vi.fn(); const updateSelect = vi.fn(); const updateSingle = vi.fn();
+const insertAudit = vi.fn();
 const payload = { action: 'password', currentPassword: 'old-password-for-test', password: 'new-long-password-for-test' };
 async function request(body: unknown = payload, origin = 'https://gestionbar-amber.vercel.app') {
   let output = ''; let status = 200;
@@ -17,7 +18,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv('VITE_SUPABASE_URL', 'https://test.supabase.co'); vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'public-key'); vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'private-key');
   getUser.mockResolvedValue({ data: { user: { id: 'admin-id', email: 'owner@example.test' } }, error: null });
-  single.mockResolvedValue({ data: { role: 'admin' }, error: null });
+  single.mockResolvedValue({ data: { role: 'admin', name: 'Ancien nom' }, error: null });
+  insertAudit.mockResolvedValue({ error: null });
   rpc.mockResolvedValue({ data: true, error: null });
   signIn.mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }); signOut.mockResolvedValue({ error: null });
   requestAuth.mockResolvedValue({ ok: true, status: 200 }); vi.stubGlobal('fetch', requestAuth);
@@ -25,7 +27,7 @@ beforeEach(() => {
   const updateQuery = { eq: updateEq, select: updateSelect, single: updateSingle };
   updateEq.mockReturnValue(updateQuery); updateSelect.mockReturnValue(updateQuery); updateProfile.mockReturnValue(updateQuery);
   vi.mocked(createClient).mockImplementation((_url, key) => (key === 'private-key'
-    ? { from: () => ({ select: () => ({ eq: () => ({ single }) }), update: updateProfile }) }
+    ? { from: (table: string) => table === 'audit_log' ? { insert: insertAudit } : { select: () => ({ eq: () => ({ single }) }), update: updateProfile } }
     : { auth: { getUser, signInWithPassword: signIn, signOut }, rpc }) as unknown as ReturnType<typeof createClient>);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -69,6 +71,7 @@ describe('administrator personal credentials', () => {
     expect(rpc).toHaveBeenCalledWith('touch_secure_session');
     expect(updateProfile).toHaveBeenCalledWith({ name: 'Eudes Johnson' });
     expect(updateEq.mock.calls).toEqual([['id', 'admin-id'], ['role', 'admin']]);
+    expect(insertAudit).toHaveBeenCalledWith({ actor: 'Ancien nom', user_id: 'admin-id', action: 'profile.name', detail: 'Ancien nom → Eudes Johnson · nom affiché', old_value: { id: 'admin-id', name: 'Ancien nom' }, new_value: { id: 'admin-id', name: 'Eudes Johnson' } });
     expect(signIn).not.toHaveBeenCalled(); expect(signOut).not.toHaveBeenCalled(); expect(requestAuth).not.toHaveBeenCalled();
   });
   it('denies display-name changes from managers, expired sessions and requests targeting another account', async () => {
@@ -80,6 +83,7 @@ describe('administrator personal credentials', () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'SESSION_EXPIRED' } });
     expect((await request({ action: 'name', name: 'Nouveau nom' })).status).toBe(403);
     expect(updateProfile).not.toHaveBeenCalled();
+    expect(insertAudit).not.toHaveBeenCalled();
   });
   it('validates the display name and reports a rejected write without claiming success', async () => {
     for (const name of ['', ' ', 'A', 'x'.repeat(151), 'Nom\nDeux lignes', 123, null]) {
@@ -88,5 +92,13 @@ describe('administrator personal credentials', () => {
     expect(updateProfile).not.toHaveBeenCalled();
     updateSingle.mockResolvedValue({ data: null, error: { message: 'No matching administrator' } });
     expect((await request({ action: 'name', name: 'Nouveau nom' })).status).toBe(409);
+    expect(insertAudit).not.toHaveBeenCalled();
+  });
+  it('reports a saved name with failed audit confirmation without claiming a complete update', async () => {
+    insertAudit.mockResolvedValue({ error: { message: 'Database unavailable' } });
+    const result = await request({ action: 'name', name: 'Eudes Johnson' });
+    expect(result.status).toBe(409);
+    expect(result.body.updated).toBe(true);
+    expect(result.body.error).toContain('journal');
   });
 });

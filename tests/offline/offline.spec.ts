@@ -18,6 +18,7 @@ function backend(modern = false) {
   const receipts = new Map<string, Command>();
   const sockets = new Map<WebSocketRoute, { topic: string; join_ref?: string }>();
   let loseNextResponse = false; let rejectNext = false;
+  let snapshotGate: (() => Promise<void>) | undefined;
   const push = () => {
     for (const [socket, info] of sockets) {
       socket.send(JSON.stringify([info.join_ref, null, info.topic, 'postgres_changes', { ids: [1], data: { schema: 'public', table: 'sync_events', type: 'UPDATE', commit_timestamp: new Date().toISOString(), columns: [], record: { id: 1, changed_at: new Date().toISOString() }, old_record: { id: 1 }, errors: null } }]));
@@ -44,8 +45,10 @@ function backend(modern = false) {
         const token = `${btoa('{}')}.${btoa(JSON.stringify({ sub: actor.id, exp: now + 3600, amr: [{ method: 'password', timestamp: now }] }))}.signature`;
         return json({ access_token: token, refresh_token: 'synthetic-refresh-token', token_type: 'bearer', expires_in: 3600, user: { id: actor.id, email: emailFor(actor), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() } });
       }
+      if (url.pathname.endsWith('/auth/v1/user')) return json({ id: actor.id, email: emailFor(actor), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} });
       if (url.pathname.includes('/auth/v1/')) return json({});
       if (url.pathname.endsWith('/get_snapshot')) {
+        const gate = snapshotGate; snapshotGate = undefined; if (gate) await gate();
         const snapshot = structuredClone(data);
         if (actor.role === 'manager') { snapshot.products.forEach(p => p.cost = 0); snapshot.employees.forEach(e => e.salary = 0); snapshot.audit = []; }
         return json({ data: snapshot, profile: actor, profiles: [admin, manager] });
@@ -63,7 +66,15 @@ function backend(modern = false) {
       return json(null);
     });
   };
-  return { attach, get data() { return data; }, get receipts() { return receipts; }, get subscribers() { return sockets.size; }, push, loseResponse: () => { loseNextResponse = true; }, reject: () => { rejectNext = true; } };
+  return { attach, get data() { return data; }, get receipts() { return receipts; }, get subscribers() { return sockets.size; }, push, loseResponse: () => { loseNextResponse = true; }, reject: () => { rejectNext = true; },
+    holdNextSnapshot: () => {
+      let release!: () => void, begin!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      const started = new Promise<void>(resolve => { begin = resolve; });
+      snapshotGate = async () => { begin(); await held; };
+      return { started, release };
+    },
+  };
 }
 async function signIn(page: Page, actor = admin, local = false) {
   await page.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(actor));
@@ -138,6 +149,70 @@ test('a delayed salary period and partial payment can be prepared offline and sy
  await context.setOffline(false);await expect(page.locator('.status-banner').filter({hasText:'opération(s) en attente'})).toHaveCount(0,{timeout:15000});expect(server.receipts.size).toBe(3);expect(server.data.salaryPayments).toHaveLength(1);expect(server.data.salaryPayments![0].amount).toBe(15000);expect(server.data.payPeriods![0].scheduledOn).toBe('2026-02-05');
 });
 
+test('a validation clicked during a background refresh waits and is saved once', async ({ page, context }) => {
+  const server = backend(true); await server.attach(context);
+  await page.goto('/'); await signIn(page); await ready(page);
+  await page.getByRole('navigation').getByRole('button', { name: 'Punitions', exact: true }).click();
+  await page.getByRole('button', { name: 'Proposer une punition', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Proposer une punition', exact: true });
+  await form.getByLabel('Motif', { exact: true }).fill('Validation pendant actualisation');
+  await form.getByRole('button', { name: 'Enregistrer la proposition', exact: true }).click();
+  await expect(form).not.toBeVisible();
+  await expect.poll(() => server.data.punishments?.length).toBe(1);
+  await expect.poll(() => server.subscribers).toBe(1);
+  const { started, release } = server.holdNextSnapshot();
+  server.push();
+  await started;
+  const row = page.getByRole('row').filter({ hasText: 'Validation pendant actualisation' });
+  try {
+    await row.getByRole('button', { name: 'Valider', exact: true }).click();
+    await expect(row.getByRole('button', { name: 'Valider', exact: true })).toBeDisabled();
+  } finally { release(); }
+  await expect.poll(() => server.data.punishments?.[0].status).toBe('validated');
+  await expect(row.locator('.badge')).toHaveText('Validée');
+  expect([...server.receipts.values()].filter(c => c.type === 'punishment.validate')).toHaveLength(1);
+  await expect(page.locator('main [role="alert"]')).toHaveCount(0);
+});
+
+test('an administrator sees the manager name on a proposal received over realtime', async ({ page, context, browser }) => {
+  const server = backend(true); await server.attach(context);
+  await page.goto('/'); await signIn(page);
+  await page.getByRole('navigation').getByRole('button', { name: 'Punitions', exact: true }).click();
+  const other = await browser.newContext(); await server.attach(other, manager);
+  try {
+    const managerPage = await other.newPage(); await managerPage.goto('/'); await signIn(managerPage, manager);
+    await expect.poll(() => server.subscribers).toBe(2);
+    await managerPage.getByRole('navigation').getByRole('button', { name: 'Punitions', exact: true }).click();
+    await managerPage.getByRole('button', { name: 'Proposer une punition', exact: true }).click();
+    await managerPage.getByLabel('Motif', { exact: true }).fill('Proposition du gérant en temps réel');
+    await managerPage.getByRole('button', { name: 'Enregistrer la proposition', exact: true }).click();
+    const row = page.getByRole('row').filter({ hasText: 'Proposition du gérant en temps réel' });
+    await expect(row).toBeVisible();
+    await expect(row.locator('td').nth(4)).toContainText('Gérant Test');
+    await expect(managerPage.getByRole('button', { name: 'Valider', exact: true })).toHaveCount(0);
+  } finally { await other.close(); }
+});
+
+test('an email draft survives a delayed account lookup without sending a change', async ({ page, context }) => {
+  const server = backend(true); await server.attach(context);
+  await page.goto('/'); await signIn(page); await ready(page);
+  await page.getByRole('button', { name: 'Paramètres', exact: true }).click();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/auth/v1/user', async route => {
+    await held;
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: admin.id, email: emailFor(admin), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} }) });
+  });
+  const lookup = page.waitForRequest('**/auth/v1/user');
+  await page.getByRole('button', { name: 'Mon compte', exact: true }).click();
+  await lookup;
+  const field = page.getByLabel('Nouvelle adresse e-mail', { exact: true });
+  try { await field.fill('draft-not-sent@test.example'); } finally { release(); }
+  await expect(page.getByText(`Adresse actuelle : ${emailFor(admin)}`, { exact: true })).toBeVisible();
+  await expect(field).toHaveValue('draft-not-sent@test.example');
+  expect(server.receipts.size).toBe(0);
+});
+
 test('a lost response is retried once and a refusal blocks later operations visibly', async ({ page, context }) => {
   const server = backend(); await server.attach(context);
   await page.goto('/'); await signIn(page); await ready(page);
@@ -169,6 +244,22 @@ test('a lost response is retried once and a refusal blocks later operations visi
   await page.getByRole('button', { name: 'Synchroniser maintenant', exact: true }).click();
   await expect.poll(() => server.data.managerInventories.length).toBe(1);
   expect(server.data.managerLedger.filter(e => e.kind === 'deposit')).toHaveLength(0);
+});
+
+test('a refused request can be retried with its original identity after the server is corrected', async ({ page, context }) => {
+  const server = backend(); await server.attach(context);
+  const requests: string[] = [];
+  page.on('request', request => { if (request.url().endsWith('/apply_command')) requests.push(request.postDataJSON().p_id); });
+  await page.goto('/'); await signIn(page); await ready(page);
+  server.reject(); await sale(page);
+  await expect(page.locator('.error-banner')).toContainText('Journée déjà clôturée');
+  await page.getByRole('button', { name: 'Vérifier', exact: true }).click();
+  await page.getByRole('button', { name: 'Réessayer cette opération', exact: true }).click();
+  await expect.poll(() => server.data.sheets.length).toBe(1);
+  await expect(page.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0);
+  expect(requests.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(requests).size).toBe(1);
+  expect(server.receipts.size).toBe(1);
 });
 
 test('an old installation recovers queued work even when logout removed its cached snapshot', async ({ page, context }) => {

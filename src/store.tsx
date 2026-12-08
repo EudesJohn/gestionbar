@@ -15,7 +15,7 @@ const demoProfiles: Profile[] = [demoProfile, { id: 'demo-manager', name: 'Rober
 interface Store {
   data: Data; profile: Profile | null; profiles: Profile[]; loading: boolean; busy: boolean;
   online: boolean; demo: boolean; pending: QueuedCommand[]; error: string; needsAuthentication: boolean;
-  execute: (c: Command) => Promise<'saved' | 'queued'>; sync: () => Promise<void>; discard: (id: string) => Promise<void>;
+  execute: (c: Command) => Promise<'saved' | 'queued'>; sync: () => Promise<void>; discard: (id: string) => Promise<void>; retry: (id: string) => Promise<void>;
   signIn: (email: string, password: string, local?: boolean) => Promise<void>; signOut: () => Promise<void>;
 }
 const Context = createContext<Store | null>(null);
@@ -42,6 +42,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef({ data, profile });
   const base = useRef<Snapshot | undefined>(undefined);
   const lock = useRef(false); const owner = useRef(''); const generation = useRef(0);
+  const operationTail = useRef(Promise.resolve()); const operationCount = useRef(0);
   const changingAuth = useRef(false); const authenticated = useRef(false); const expiresAt = useRef(0);
   const broadcast = useRef<BroadcastChannel | null>(null);
   const refreshRequested = useRef(false);
@@ -99,15 +100,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // Serialize IndexedDB + RPC writes across tabs as well as within this React tree.
   const exclusive = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
-    if (lock.current) throw new Error('Une opération est en cours. Veuillez patienter.');
+    const who = owner.current, token = generation.current;
+    const previous = operationTail.current;
+    let release!: () => void;
+    operationTail.current = new Promise<void>(resolve => { release = resolve; });
+    operationCount.current++;
     lock.current = true; setBusy(true);
     try {
-      if (navigator.locks) return await navigator.locks.request(`comptoir:${owner.current}`, { ifAvailable: true }, acquired => {
-        if (!acquired) throw new Error('Une autre fenêtre met les données à jour. Réessayez dans un instant.');
+      await previous;
+      const run = () => {
+        if (who !== owner.current || token !== generation.current) throw new Error('Votre session a changé. Reconnectez-vous avant de valider.');
         return action();
-      });
-      return await action();
-    } finally { lock.current = false; setBusy(false); }
+      };
+      if (navigator.locks) return await navigator.locks.request(`comptoir:${who}`, run);
+      return await run();
+    } finally {
+      operationCount.current--; lock.current = operationCount.current > 0;
+      setBusy(lock.current); release();
+    }
   }, []);
 
   const synchronize = useCallback(async () => {
@@ -330,6 +340,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     broadcast.current?.postMessage({ owner: who });
   });
 
-  return <Context.Provider value={{ data, profile, profiles, loading, busy, online, demo: !supabase, pending, error, needsAuthentication, execute, sync, discard, signIn, signOut }}>{children}</Context.Provider>;
+  const retry = async (id: string) => exclusive(async () => {
+    const who = owner.current;
+    if (!navigator.onLine || !authenticated.current) throw new Error('Reconnectez-vous avec Internet pour réessayer cette opération.');
+    const item = (await listQueue(who)).find(row => row.id === id);
+    if (!item?.error || !base.current) return;
+    // Preserve the original ID and exact request, including after a lost acknowledgement.
+    await updateQueue(who, id, '');
+    await synchronize();
+  });
+
+  return <Context.Provider value={{ data, profile, profiles, loading, busy, online, demo: !supabase, pending, error, needsAuthentication, execute, sync, discard, retry, signIn, signOut }}>{children}</Context.Provider>;
 }
 export function useStore() { const store = useContext(Context); if (!store) throw new Error('StoreProvider manquant'); return store; }

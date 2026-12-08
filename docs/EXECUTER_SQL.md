@@ -1,7 +1,7 @@
 # Exécuter la livraison SQL complète
 
 Le fichier prêt à copier est [supabase/livraison_complete.sql](../supabase/livraison_complete.sql).
-Il contient intégralement les migrations 006 à 012, dans l’ordre, avec détection
+Il contient intégralement les migrations 006 à 013, dans l’ordre, avec détection
 des étapes déjà installées et une transaction commune. Les sources de référence
 restent les fichiers de `supabase/migrations/`.
 
@@ -25,10 +25,28 @@ révocations et contrôles serveur du projet sont conservés.
    rôle `postgres`.
 3. Ouvrir `supabase/livraison_complete.sql`, copier **tout le fichier**, puis
    l’exécuter en une seule requête. Il ne contient aucune variable à remplacer.
-4. Le résultat final doit indiquer `Livraison SQL 006 a 012 terminee`, avec tous
+4. Le résultat final doit indiquer `Livraison SQL 006 a 013 terminee`, avec tous
    les contrôles à `true`.
 5. Vérifier les familles, conditionnements et prix hérités dans le catalogue,
    puis enregistrer le comptage initial réel, réserve et comptoir compris.
+
+## Base déjà à jour jusqu’à 012 : correctif des tests réels
+
+Exécuter uniquement
+[202612080013_live_qa_corrections.sql](../supabase/migrations/202612080013_live_qa_corrections.sql)
+dans **SQL Editor**, avec le rôle `postgres`. Le résultat doit indiquer
+`Correctif SQL 013 termine`. Le fichier est réexécutable et vérifie ses prérequis.
+
+Ce correctif retire l’ambiguïté SQL qui empêchait d’annuler une fiche détaillée.
+Il conserve les contrôles de journée clôturée, d’inventaire et de dette déjà
+remboursée. Il enregistre aussi le conditionnement, le prix casier et le montant
+des nouvelles remises au gérant. Les anciennes écritures restent conservées.
+
+Une annulation déjà refusée reste visible dans les opérations en attente de
+l’appareil qui l’a saisie. Après installation du correctif, ouvrir **Vérifier**,
+puis utiliser **Réessayer cette opération** pour renvoyer la même demande avec
+son identifiant d’origine. Les opérations suivantes attendent sa confirmation.
+Ne pas supprimer les données locales pour résoudre ce refus.
 
 Une erreur de prérequis ou un état partiellement installé annule la transaction
 commune. Le script ne supprime aucune table et ne remet pas la base à zéro.

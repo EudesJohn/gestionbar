@@ -4,13 +4,23 @@ import { Banknote, ClipboardCheck, Package, Plus, Undo2, Wallet } from 'lucide-r
 import { useStore } from '../store';
 import { managerBalance } from '../lib/domain';
 import { dateLabel, fcfa, money, today, uid } from '../lib/format';
-import type { Command } from '../types';
+import type { Command, CustodyLine } from '../types';
 import { Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, PageTitle, SectionTitle, Select, Stat } from './ui';
 import { custodyValue,quantityLabel } from '../lib/business';
 import { QuantityInput } from './BottleStockPages';
 
 const amountInput = { type: 'number', min: 0, max: 1000000000, step: 1, inputMode: 'numeric' } as const;
 const labels = { entrust: 'Marchandise confiée', sales: 'Fiche serveuse', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse' };
+
+function custodyDetail(line: CustodyLine) {
+  if (line.stockUnit === 'case') return `${line.quantity} casier(s) × ${fcfa(line.price)}`;
+  if (line.amount === undefined) return `${line.quantity} bouteilles / unités · prix unitaire de référence ${fcfa(line.price)}`;
+  if (line.casePrice && line.pack) {
+    const cases = Math.floor(line.quantity / line.pack), loose = line.quantity % line.pack;
+    return `${[cases && `${cases} casier(s) de ${line.pack} × ${fcfa(line.casePrice)}`, loose && `${loose} bouteille(s) × ${fcfa(line.price)}`].filter(Boolean).join(' + ')} = ${fcfa(line.amount)}`;
+  }
+  return `${line.quantity} unités × ${fcfa(line.price)} = ${fcfa(line.amount)}`;
+}
 
 export function ManagerAccount({ notify }: { notify: (message: string) => void }) {
   const { data, profile, profiles } = useStore();
@@ -35,7 +45,7 @@ export function ManagerAccount({ notify }: { notify: (message: string) => void }
     <div className="info-box"><ClipboardCheck size={20} /><p>{data.featureVersion===4?'La remise au gérant transfère la responsabilité de la marchandise en valeur. Le stock physique du bar ne diminue que lors des ventes détaillées ou du comptage.':'Une remise de 10 casiers au prix de vente de 6 000 FCFA ajoute 60 000 FCFA.'} Une fiche ajoute seulement le cash et le Momo réellement reçus. Les manquants et crédits sont suivis sur la serveuse. Un dépôt retire les fonds déjà encaissés.</p></div>
     <section className="panel secondary-section"><SectionTitle title="Historique du compte" description="Chaque opération reste enregistrée. Une correction passe par une écriture inverse." />
       <div className="table-scroll secondary-section"><table><thead><tr><th>Date</th><th>Opération / référence</th><th className="numeric">Marchandise</th><th className="numeric">Cash</th><th className="numeric">Momo</th><th className="numeric">Dette serveuse</th><th /></tr></thead><tbody>
-        {[...entries].reverse().map(entry => <tr key={entry.id}><td>{dateLabel(entry.date, { day: 'numeric', month: 'short' })}</td><td><strong>{labels[entry.kind]}</strong><small className="cell-note">{entry.note}</small>{entry.lines?.map(line => <small className="cell-note" key={line.productId}>{data.products.find(p => p.id === line.productId)?.name} : {line.quantity} {line.stockUnit==='bottle'?'bouteilles / unités':'casier(s)'} × {fcfa(line.price)}</small>)}</td>
+        {[...entries].reverse().map(entry => <tr key={entry.id}><td>{dateLabel(entry.date, { day: 'numeric', month: 'short' })}</td><td><strong>{labels[entry.kind]}</strong><small className="cell-note">{entry.note}</small>{entry.lines?.map(line => <small className="cell-note" key={line.productId}>{data.products.find(p => p.id === line.productId)?.name} : {custodyDetail(line)}</small>)}{!!entry.lines?.length&&<small className="cell-note">Total de la remise : {fcfa(Math.abs(entry.merchandiseDelta))}.{entry.lines.some(line=>line.stockUnit==='bottle'&&line.amount===undefined)&&' Le détail des tarifs casier de cette ancienne remise n’a pas été conservé.'}</small>}</td>
           <td className="numeric">{entry.merchandiseDelta > 0 ? '+' : ''}{money(entry.merchandiseDelta)}</td><td className="numeric">{entry.cashDelta > 0 ? '+' : ''}{money(entry.cashDelta)}</td><td className="numeric">{entry.momoDelta > 0 ? '+' : ''}{money(entry.momoDelta)}</td><td className="numeric orange-text">{entry.employeeDebt ? fcfa(entry.employeeDebt) : '—'}</td>
           <td>{profile?.role === 'admin' && ['entrust', 'deposit'].includes(entry.kind) && !entries.some(e => e.reversalOf === entry.id) && <ActionButton className="icon-button" aria-label={`Annuler ${labels[entry.kind]} du ${entry.date}`} onClick={() => setReverse(entry.id)}><Undo2 size={17} /></ActionButton>}</td></tr>)}
       </tbody></table></div>{!entries.length && <Empty title="Aucune marchandise confiée" text="Les remises en casiers, les fiches des serveuses, les dépôts et les remboursements apparaîtront ici." />}
@@ -55,7 +65,7 @@ function ManagerOperation({ type, managerId, close, notify }: { type: 'entrust' 
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const balance = managerBalance(data, managerId);
   const total = lines.reduce((sum, line) => { const p = data.products.find(p => p.id === line.productId); return sum + (p?(data.featureVersion===4?custodyValue(p,line.quantity):line.quantity*p.price*(p.stockUnit === 'case' ? 1 : p.pack)):0); }, 0);
-  return <Modal title={type === 'entrust' ? 'Confier des casiers au gérant' : type === 'deposit' ? 'Dépôt au promoteur' : 'Inventaire du comptoir en valeur'} description={type === 'entrust' ? 'Valeur calculée au prix de vente. La marchandise sort du stock central une seule fois.' : type === 'deposit' ? 'Argent déjà encaissé, effectivement remis ou transféré au promoteur.' : 'Saisissez la valeur de vente de la marchandise réellement restante.'} onClose={() => !busy && close()} wide={type === 'entrust'}>
+  return <Modal title={type === 'entrust' ? 'Confier des casiers au gérant' : type === 'deposit' ? 'Dépôt au promoteur' : 'Inventaire du comptoir en valeur'} description={type === 'entrust' ? data.featureVersion === 4 ? 'Responsabilité calculée au prix de vente. Les quantités restent dans le stock physique du bar jusqu’à leur vente ou au prochain comptage.' : 'Valeur calculée au prix de vente. La marchandise sort du stock central une seule fois.' : type === 'deposit' ? 'Argent déjà encaissé, effectivement remis ou transféré au promoteur.' : 'Saisissez la valeur de vente de la marchandise réellement restante.'} onClose={() => !busy && close()} wide={type === 'entrust'}>
     <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try {
       const shared = { id: uid(), managerId, date: today(), note };
       const command: Command = type === 'entrust' ? { type: 'manager.entrust', payload: { ...shared, lines } } : type === 'deposit' ? { type: 'manager.deposit', payload: { ...shared, amount: value, method } } : { type: 'manager.inventory', payload: { ...shared, actual: value } };

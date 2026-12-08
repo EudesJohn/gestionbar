@@ -18,6 +18,19 @@ function sheet(): Sheet {
   return { id: crypto.randomUUID(), employeeId: 'employee', managerId: manager.id, mode: 'amount', merchandiseValue: 60000, importedValue: null, date: today(), lines: [], cash: 50000, momo: 5000, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '', clientCredits: [{ client: 'Client Test', contact: '', amount: 2000 }], note: '', shortage: 0, status: 'validated', createdAt: '' };
 }
 describe('offline business operations and ordered synchronization', () => {
+  it('rejects oversized employee and product names before they enter the outbox', () => {
+    const source = fixture();
+    const employee = { ...source.employees[0], id: crypto.randomUUID(), name: 'É'.repeat(151) };
+    expect(() => applyLocalCommand(source, queued({ type: 'employee.create', payload: employee }), admin)).toThrow('150 caractères');
+    const boundary = applyLocalCommand(source, queued({ type: 'employee.create', payload: { ...employee, name: 'É'.repeat(150) } }), admin);
+    expect(boundary.employees.at(-1)?.name).toHaveLength(150);
+    const product = { ...source.products[0], id: crypto.randomUUID(), name: 'P'.repeat(151) };
+    expect(() => applyLocalCommand(source, queued({ type: 'product.create', payload: product }), admin)).toThrow('150 caractères');
+    source.featureVersion = 4;
+    expect(() => applyLocalCommand(source, queued({ type: 'product.update', payload: { ...source.products[0], name: product.name, family: 'other' } }), admin)).toThrow('150 caractères');
+    expect(source.employees).toHaveLength(1);
+    expect(source.products[0].name).toBe('Casier');
+  });
   it('chains stock, custody, sale, repayment, deposit, payroll and closure locally without mutating the server snapshot', () => {
     const source = fixture();
     const items: QueuedCommand[] = [

@@ -49,6 +49,7 @@ const stages = [
     file: '202612070012_stock_corrections.sql',
     installed: [table('stock_reversals'), table('inventory_sales_daily'), ...['inventory_statistics(date,date,text)', 'apply_command_payroll_v4(uuid,jsonb)', 'get_snapshot_payroll_v4()'].map(routine)],
   },
+  { file: '202612080013_live_qa_corrections.sql' },
 ];
 
 function migrationBody(sql, name) {
@@ -59,7 +60,7 @@ function migrationBody(sql, name) {
 }
 
 export async function buildSqlRelease() {
-  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 012.
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 013.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -140,7 +141,7 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-  'Livraison SQL 006 a 012 terminee' as resultat,
+   'Livraison SQL 006 a 013 terminee' as resultat,
   public.bottles(10, 2, 24) = 242 as conversion_242_ok,
   public.stock_parts(242, 24) = '{"cases":10,"bottles":2}'::jsonb as decomposition_casiers_ok,
   public.bottles(0, 7, 24) = 7 as bouteilles_seules_ok,

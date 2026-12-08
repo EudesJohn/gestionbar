@@ -9,6 +9,16 @@ import type { Data,Profile,QueuedCommand } from '../src/types';
 const admin:Profile={id:'admin',name:'Admin',role:'admin'};const manager:Profile={id:'manager',name:'Gérant',role:'manager'};
 function fixture():Data{const d=emptyData();d.featureVersion=4;d.settings.paymentDelayDays=5;d.employees.push({id:'e',name:'Grâce Adjovi',phone:'',sponsor:'',hiredOn:'2026-01-01',salary:30000,status:'active',restDay:0,color:'#ddd'});d.products.push({id:'p',name:'Beaufort',family:'sobebra',category:'Locale',pack:24,stock:240,cost:600,price:800,casePrice:18000,threshold:24,stockUnit:'bottle'});d.inventoryBaselines=[{productId:'p',quantity:240,at:'2026-01-01T00:00:00.000Z'}];return d;}
 describe('offline previews for bottles, punishments and delayed payroll',()=>{
+  it('freezes case prices in custody history when the catalogue changes later', () => {
+    const source = fixture();
+    let data = applyCommand(source, { type: 'manager.entrust', payload: { id: uid(), managerId: manager.id, date: today(), note: 'Remise avec tarif casier', lines: [{ productId: 'p', quantity: 27 }] } }, admin);
+    expect(data.managerLedger[0].lines?.[0]).toMatchObject({ quantity: 27, price: 800, pack: 24, casePrice: 18000, amount: 20400 });
+    const history = structuredClone(data.managerLedger[0]);
+    data = applyCommand(data, { type: 'product.update', payload: { ...data.products[0], price: 1500, casePrice: 30000, pack: 12 } }, admin);
+    expect(data.managerLedger[0]).toEqual(history);
+    expect(data.managerLedger[0].merchandiseDelta).toBe(20400);
+    expect(data.products[0].stock).toBe(240);
+  });
   it('supports a partial case and preserves explicit case-sale pricing',()=>{
   const d=fixture();expect(bottles(10,2)).toBe(242);expect(quantityLabel(d.products[0],242)).toBe('10 casiers 2 bouteilles');expect(bottles(0,7)).toBe(7);
   const next=applyCommand(d,{type:'sheet.create',payload:{id:uid(),date:today(),employeeId:'e',mode:'products',lines:[{productId:'p',received:30,sold:24,casesSold:1,price:1,cost:1}],cash:18000,momo:0,expense:0,expenseNote:'',deposit:0,credit:0,client:'',note:'',shortage:0,status:'validated',createdAt:''}},admin);

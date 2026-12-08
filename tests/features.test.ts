@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Data } from '../src/types';
+import { today } from '../src/lib/format';
 
 let db: PGlite;
 const admin = randomUUID(), manager = randomUUID();
@@ -59,7 +60,7 @@ describe.sequential('new business requirements in PostgreSQL', () => {
     expect((await snapshot()).products.find(p => p.id === id)?.stock).toBe(242);
   });
   it('calculates 240 + 48 - 200 = 88 and preserves the receipt and valuation', async () => {
-    const id = await product('Comptage'); const date = new Date().toISOString().slice(0, 10);
+    const id = await product('Comptage'); const date = today();
     await command('stock.supply', { productId: id, date, quantity: 48, purchaseAmount: 28800, supplier: 'Sobebra Cotonou', reference: 'BL 102', note: 'Deux casiers' });
     await command('inventory.record', { id: randomUUID(), date, kind: 'periodic', note: 'Comptage hebdomadaire', lines: [{ productId: id, actual: 200 }] });
     const data = await snapshot();
@@ -71,12 +72,51 @@ describe.sequential('new business requirements in PostgreSQL', () => {
     expect((await snapshot()).products.find(p => p.id === voddy)?.stock).toBe(100);
   });
   it('computes 24,000 FCFA gain, saves case prices, and ranks quantities in SQL', async () => {
-    const eid = await employee();const pid = await product('Ventes', 240);const date = new Date().toISOString().slice(0,10);
+    const eid = await employee();const pid = await product('Ventes', 240);const date = today();
     await command('sheet.create', { id: randomUUID(), mode: 'products', date, employeeId: eid, lines: [{ productId: pid, received: 130, sold: 120 }], cash: 96000, momo: 0, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '', note: '' });
     expect((await snapshot()).products.find(p => p.id === pid)?.stock).toBe(120);
     const result = await db.query<{ result: { products: { id: string; units: number; gain: number }[] } }>('select public.sales_statistics($1,$1,null) result', [date]);
     expect(result.rows[0].result.products.find(p => p.id === pid)).toMatchObject({ units: 120, gain: 24000 });
     expect((await db.query<{ n: number }>('select public.product_gain(120,600,800)::integer n')).rows[0].n).toBe(24000);
+  });
+  it('reverses a product sheet with shortage and credit exactly once, preserving its audit and restoring stock', async () => {
+    const eid = await employee(), pid = await product('Correction avec dettes'), id = randomUUID();
+    await command('sheet.create', { id, mode: 'products', date: today(), employeeId: eid, lines: [{ productId: pid, received: 12, sold: 10 }], cash: 5000, momo: 0, expense: 0, expenseNote: '', deposit: 0, credit: 1000, client: 'Client test correction', note: '' });
+    const before = await snapshot();
+    expect(before.products.find(p => p.id === pid)?.stock).toBe(230);
+    expect(before.debts.filter(d => d.sheetId === id).map(d => d.balance).sort()).toEqual([1000, 2000]);
+    const request = randomUUID(), correction = { id, reason: 'Erreur de saisie confirmée au contrôle' };
+    await command('sheet.reverse', correction, request);
+    await command('sheet.reverse', correction, request);
+    const after = await snapshot(), debts = after.debts.filter(d => d.sheetId === id);
+    expect(after.sheets.find(s => s.id === id)).toMatchObject({ status: 'reversed', reversalReason: correction.reason });
+    expect(after.products.find(p => p.id === pid)?.stock).toBe(240);
+    expect(debts).toHaveLength(2); expect(debts.every(d => d.balance === 0)).toBe(true);
+    expect(after.settlements.filter(s => debts.some(d => d.id === s.debtId))).toHaveLength(2);
+    expect(after.movements.filter(m => m.sheetId === id && m.type === 'reversal')).toHaveLength(1);
+    await expect(command('sheet.reverse', correction)).rejects.toThrow('annulée');
+    expect(after.audit.some(a => a.action === 'sheet.reverse')).toBe(true);
+  });
+  it('keeps a product sheet unchanged when one of its debts was partially repaid', async () => {
+    const eid = await employee(), pid = await product('Correction après règlement'), id = randomUUID();
+    await command('sheet.create', { id, mode: 'products', date: today(), employeeId: eid, lines: [{ productId: pid, received: 10, sold: 10 }], cash: 6000, momo: 0, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '', note: '' });
+    const debt = (await snapshot()).debts.find(d => d.sheetId === id)!;
+    await command('debt.settle', { id: debt.id, amount: 500, date: today(), method: 'cash', note: 'Remboursement partiel' });
+    await expect(command('sheet.reverse', { id, reason: 'Tentative après remboursement' })).rejects.toThrow('règlement');
+    const data = await snapshot();
+    expect(data.sheets.find(s => s.id === id)?.status).toBe('validated');
+    expect(data.products.find(p => p.id === pid)?.stock).toBe(230);
+    expect(data.debts.find(d => d.id === debt.id)?.balance).toBe(1500);
+  });
+  it('stores the actual custody case price without rewriting an earlier ledger entry', async () => {
+    const pid = await product('Remise au tarif casier'), id = randomUUID();
+    const current = (await snapshot()).products.find(p => p.id === pid)!;
+    await command('product.update', { ...current, price: 1000, casePrice: 21000 });
+    await command('manager.entrust', { id, managerId: manager, date: today(), note: 'Remise avec casier et bouteilles', lines: [{ productId: pid, quantity: 27 }] });
+    const entry = structuredClone((await snapshot()).managerLedger.find(e => e.id === id)!);
+    expect(entry).toMatchObject({ merchandiseDelta: 24000, lines: [{ quantity: 27, price: 1000, pack: 24, casePrice: 21000, amount: 24000 }] });
+    await command('product.update', { ...current, price: 1500, casePrice: 30000 });
+    expect((await snapshot()).managerLedger.find(e => e.id === id)).toEqual(entry);
   });
   it('only an admin validates fines, and records immutable cancellation history', async () => {
     const eid = await employee();const id = randomUUID();await user(manager);
@@ -132,7 +172,7 @@ describe.sequential('new business requirements in PostgreSQL', () => {
     expect((await snapshot()).payAdjustments?.find(a=>a.employeeId===eid)).toMatchObject({month:'2026-04',amount:1000,originPeriodId:period});
   });
   it('corrects a count and a delivery using inverse entries and keeps the original records',async()=>{
-    const pid=await product('Écritures inverses',240),date=new Date().toISOString().slice(0,10),iid=randomUUID();
+    const pid=await product('Écritures inverses',240),date=today(),iid=randomUUID();
     await command('stock.supply',{productId:pid,date,quantity:48,note:'Livraison à contrôler',supplier:'Sobebra',purchaseAmount:28800});
     const receipt=(await snapshot()).stockReceipts!.find(r=>r.productId===pid)!;
     await command('inventory.record',{id:iid,date,kind:'periodic',note:'Premier comptage',lines:[{productId:pid,actual:200}]});

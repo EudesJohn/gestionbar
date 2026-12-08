@@ -55,11 +55,11 @@ async function snapshot() {
 }
 
 describe.sequential('complete SQL file for Supabase SQL Editor', () => {
-  it.each([5, 7, 10, 12])('updates a base at migration %i and safely accepts a second execution', async through => {
+  it.each([5, 7, 10, 12, 13])('updates a base at migration %i and safely accepts a second execution', async through => {
     await fixture(through);
     const result = await db!.exec(sql);
     const controls = result.at(-1)!.rows[0] as Record<string, unknown>;
-    expect(controls.resultat).toBe('Livraison SQL 006 a 012 terminee');
+    expect(controls.resultat).toBe('Livraison SQL 006 a 013 terminee');
     for (const [key, value] of Object.entries(controls)) if (key.endsWith('_ok')) expect(value, key).toBe(true);
     await user();
     let data = await snapshot();

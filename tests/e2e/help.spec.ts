@@ -23,6 +23,29 @@ test('context help explains a validation without submitting and links to the rig
   await expect(form).toBeVisible();
 });
 
+test('Escape closes a keyboard-opened field explanation while keeping the debt draft', async ({ page }) => {
+  await page.goto('/');
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 840 });
+    if (width === 360) await page.getByRole('button', { name: 'Ouvrir le menu', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: 'Dettes & manquants', exact: true }).click();
+    await page.getByRole('button', { name: 'Enregistrer une dette', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'Enregistrer une dette ou une avance', exact: true });
+    await form.getByLabel('Montant (FCFA)', { exact: true }).fill('107');
+    await form.getByLabel('Motif', { exact: true }).fill('Brouillon à conserver');
+    await form.getByRole('button', { name: 'Aide : Montant (FCFA)', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    const help = page.getByRole('dialog', { name: 'Explication : Montant (FCFA)', exact: true });
+    await expect(help).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(help).not.toBeVisible();
+    await expect(form).toBeVisible();
+    await expect(form.getByLabel('Montant (FCFA)', { exact: true })).toHaveValue('107');
+    await form.getByRole('button', { name: 'Fermer', exact: true }).click();
+  }
+});
+
 test('searchable manual and contextual help work on phone and documents are real PDF and HTML', async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
@@ -54,4 +77,37 @@ test('each workspace exposes help on actions, form fields and figures', async ({
     const uncovered = await page.locator('main button').evaluateAll(buttons => buttons.filter(button => !button.closest('.help-action, .help-tip') && !button.closest('dialog')).map(button => button.textContent?.trim() || button.getAttribute('aria-label')));
     expect(uncovered, `Actions sans aide sur ${name}`).toEqual([]);
   }
+});
+
+test('an oversized personnel name stays in the form and never blocks a subsequent valid save', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: 'Personnel', exact: true }).click();
+  await page.getByRole('button', { name: 'Ajouter une serveuse', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Ajouter une serveuse', exact: true });
+  const name = form.getByLabel('Nom et prénoms', { exact: true });
+  await expect(name).toHaveAttribute('maxlength', '150');
+  // An older client or an external input integration can bypass native limits.
+  await name.evaluate(input => input.removeAttribute('maxlength'));
+  await name.fill('É'.repeat(156));
+  await form.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(form.getByRole('alert')).toContainText('150 caractères');
+  await expect(form).toBeVisible();
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await form.getByRole('button', { name: 'Aide : Parrain / personne de référence', exact: true }).click();
+  const explanation = page.getByRole('dialog', { name: 'Explication : Parrain / personne de référence', exact: true });
+  await expect(explanation).toContainText('personne de référence de la serveuse');
+  await explanation.getByRole('button', { name: 'Fermer l’aide', exact: true }).click();
+  const phone = form.getByLabel('Téléphone', { exact: true });
+  await phone.fill('0100000107');
+  await form.getByRole('button', { name: 'Aide : Téléphone', exact: true }).click();
+  const phoneHelp = page.getByRole('dialog', { name: 'Explication : Téléphone', exact: true });
+  await expect(phoneHelp).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(phoneHelp).not.toBeVisible();
+  await expect(form).toBeVisible();
+  await expect(phone).toHaveValue('0100000107');
+  await name.fill('Élodie après correction');
+  await form.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(form).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Élodie après correction', exact: true })).toBeVisible();
 });

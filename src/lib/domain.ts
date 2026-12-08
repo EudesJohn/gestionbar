@@ -58,10 +58,10 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
   let detail = '';
   switch (command.type) {
     case 'employee.create': {
-      const e = command.payload; ensure(e.name.trim().length >= 2, 'Indiquez le nom complet.'); integer(e.salary, 'Salaire'); dateValid(e.hiredOn);
+      const e = command.payload; const name = e.name.trim(); ensure(Array.from(name).length >= 2 && Array.from(name).length <= 150, 'Indiquez un nom de 2 à 150 caractères.'); integer(e.salary, 'Salaire'); dateValid(e.hiredOn);
       ensure(!data.employees.some(x => x.id === e.id), 'Cette serveuse existe déjà.');
       integer(e.restDay, 'Jour de repos', 6);
-      data.employees.push({ ...e, salary: profile.role === 'admin' ? e.salary : 0, status: 'active' }); detail = e.name; break;
+      data.employees.push({ ...e, name, salary: profile.role === 'admin' ? e.salary : 0, status: 'active' }); detail = name; break;
     }
     case 'employee.depart': {
       const e = employeeOf(data, command.payload.id); dateValid(command.payload.date); ensure(command.payload.reason.trim().length >= 3, 'Un motif de sortie est nécessaire.');
@@ -74,7 +74,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       integer(command.payload.salary, 'Salaire'); const e = employeeOf(data, command.payload.id); e.salary = command.payload.salary; detail = e.name; break;
     }
     case 'product.create': {
-      const p = command.payload; ensure(p.name.trim().length >= 2, 'Indiquez un nom de produit.');
+      const p = { ...command.payload, name: command.payload.name.trim() }; ensure(Array.from(p.name).length >= 2 && Array.from(p.name).length <= 150, 'Indiquez un nom de produit de 2 à 150 caractères.');
       ensure(!data.products.some(x => x.name.toLocaleLowerCase() === p.name.toLocaleLowerCase()), 'Ce produit existe déjà.');
       integer(p.price, 'Prix de vente'); integer(p.cost, "Prix d’achat"); integer(p.stock, 'Stock initial'); integer(p.pack, 'Conditionnement', 1000); integer(p.threshold, 'Seuil'); ensure(p.pack > 0 && p.price > 0, 'Prix et conditionnement doivent être supérieurs à zéro.');
       ensure(p.stockUnit === undefined || ['case', 'bottle'].includes(p.stockUnit), 'Unité de stock invalide.');
@@ -208,7 +208,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       const p = command.payload; dateValid(p.date); ensure(p.lines.length > 0 && new Set(p.lines.map(l => l.productId)).size === p.lines.length, 'Ajoutez des produits distincts.');
       ensure(p.managerId && p.note.trim().length >= 3, 'Indiquez un gérant et une référence.');
       ensure(!data.closures.some(c => c.date === p.date), 'Journée déjà clôturée.');
-      if(modern){const lines=p.lines.map(l=>{const product=productOf(data,l.productId);integer(l.quantity,'Quantité');ensure(l.quantity>0&&l.quantity<=product.stock,'Quantité nulle ou stock insuffisant.');return {...l,price:product.price,stockUnit:'bottle' as const};});const total=lines.reduce((s,l)=>s+custodyValue(productOf(data,l.productId),l.quantity),0);integer(total,'Valeur confiée');data.managerLedger.push({id:p.id,managerId:p.managerId,date:p.date,kind:'entrust',merchandiseDelta:total,cashDelta:0,momoDelta:0,employeeDebt:0,note:p.note,lines});detail=p.note;break;}
+      if(modern){const lines=p.lines.map(l=>{const product=productOf(data,l.productId);integer(l.quantity,'Quantité');ensure(l.quantity>0&&l.quantity<=product.stock,'Quantité nulle ou stock insuffisant.');return {...l,price:product.price,stockUnit:'bottle' as const,pack:product.pack,casePrice:product.casePrice,amount:custodyValue(product,l.quantity)};});const total=lines.reduce((s,l)=>s+l.amount,0);integer(total,'Valeur confiée');data.managerLedger.push({id:p.id,managerId:p.managerId,date:p.date,kind:'entrust',merchandiseDelta:total,cashDelta:0,momoDelta:0,employeeDebt:0,note:p.note,lines});detail=p.note;break;}
       const lines = p.lines.map(l => { const product = productOf(data, l.productId); integer(l.quantity, 'Casiers', 100000); ensure(l.quantity > 0, 'Quantité supérieure à zéro requise.');
         const quantity = l.quantity * (product.stockUnit === 'case' ? 1 : product.pack);
         ensure(quantity <= product.stock, `Stock insuffisant : ${product.name}.`); product.stock -= quantity;

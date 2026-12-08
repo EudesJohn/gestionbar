@@ -10,7 +10,7 @@ test('charts compare periods, support keyboard/touch, and expose the underlying 
   await expect(trend.locator('.chart-readout')).toContainText('FCFA');
   await trend.getByRole('button', { name: 'Période précédente', exact: true }).click();
   await expect(trend.getByRole('button', { name: 'Période précédente', exact: true })).toHaveAttribute('aria-pressed', 'false');
-  await trend.getByText('Voir les chiffres', { exact: true }).click();
+  await trend.locator('summary').filter({ hasText: 'Voir les chiffres' }).click();
   await expect(trend.locator('tbody tr')).toHaveCount(7);
   await page.getByRole('group', { name: 'Période des graphiques', exact: true }).getByRole('button', { name: 'Jour', exact: true }).click();
   await expect(trend.locator('tbody tr')).toHaveCount(1);
@@ -18,7 +18,7 @@ test('charts compare periods, support keyboard/touch, and expose the underlying 
   await expect(page.locator('.visual-card')).toHaveCount(11);
   await page.getByRole('group', { name: 'Période du rapport' }).getByRole('button', { name: '90 derniers jours', exact: true }).click();
   await page.getByLabel('Regrouper les graphiques', { exact: true }).selectOption('month');
-  await page.getByRole('region', { name: 'Évolution des ventes', exact: true }).getByText('Voir les chiffres', { exact: true }).click();
+  await page.getByRole('region', { name: 'Évolution des ventes', exact: true }).locator('summary').filter({ hasText: 'Voir les chiffres' }).click();
   const rows = page.getByRole('region', { name: 'Évolution des ventes', exact: true }).locator('tbody tr');
   expect(await rows.count()).toBeGreaterThanOrEqual(3); expect(await rows.count()).toBeLessThanOrEqual(4);
   await page.getByRole('region', { name: 'Activité des jours', exact: true }).locator('.activity-cell').last().click();
@@ -30,6 +30,25 @@ test('charts compare periods, support keyboard/touch, and expose the underlying 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/analytics-mobile.png', fullPage: true });
   expect(errors).toEqual([]);
+});
+
+test('long product names and workspace tabs fit phone screens', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: 'Catalogue produits', exact: true }).click();
+  await page.locator('main tbody tr').first().getByRole('button', { name: 'Modifier', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Modifier le produit', exact: true });
+  await form.getByLabel('Nom du produit', { exact: true }).fill('Produit-' + 'LongSansEspaces'.repeat(10));
+  await form.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(form).not.toBeVisible();
+  for (const width of [360, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const name of ['Tableau de bord', 'Personnel', 'Stock & inventaire', 'Rapports', 'Paramètres']) {
+      if (width <= 768) await page.getByRole('button', { name: 'Ouvrir le menu', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name, exact: true }).or(page.locator('.sidebar-secondary').getByRole('button', { name, exact: true })).click();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), `${name}, ${width}px`).toBeLessThanOrEqual(width);
+    }
+  }
 });
 
 test('a period without recorded sheets shows empty charts, not invented figures', async ({ page }) => {

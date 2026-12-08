@@ -490,10 +490,12 @@ textarea.input { resize: vertical; min-height: 80px; }
 .help-popover .help-manual-link { display: flex; align-items: center; gap: 7px; color: #225c43; min-height: 40px; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid #e7e8d7; width: 100%; text-align: left; font-size: 12px; font-weight: 600; text-decoration: none; }
 .field-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .field-heading label { flex: 1; }
+.inventory-selection { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .select-control, .input-control { display: flex; align-items: center; gap: 4px; min-width: 0; width: 100%; }
 .select-control > .select-wrap, .input-control > .input { min-width: 0; flex: 1; }
 .date-input .input-control > .input { padding: 0; min-height: 28px; border: 0; }
 .stat-top > .help-tip { margin-left: auto; margin-right: 2px; }
+.product-statistics .stat-card:nth-child(2) .stat-value { white-space: normal; overflow-wrap: anywhere; font-size: clamp(18px, 1.8vw, 27px); }
 .search-field > .help-tip .help-light { width: 24px; height: 24px; min-width: 24px; }
 .page-actions { flex-wrap: wrap; }
 .sidebar nav > .help-action, .sidebar-secondary > .help-action { display: flex; width: 100%; }
@@ -509,7 +511,13 @@ textarea.input { resize: vertical; min-height: 80px; }
 .help-action > .attention-item { flex: 1; min-width: 0; margin-right: 2px; }
 .help-action:has(> .attention-item) > .help-tip { margin-right: 12px; }
 .help-action > .full-link { flex: 1; }
-.segmented, .category-tabs { flex-wrap: wrap; }
+.help-disclosure { position: relative; }
+.help-disclosure > .help-tip { position: absolute; top: 7px; right: 12px; }
+.help-disclosure > details > summary { padding-right: 48px; min-height: 44px; }
+.chart-numbers > summary::after { content: '+'; font-size: 17px; margin-left: auto; }
+.chart-numbers[open] > summary::after { content: '−'; }
+.segmented, .category-tabs { flex-wrap: wrap; max-width: 100%; min-width: 0; }
+.segmented { flex-shrink: 1; }
 .segmented > .help-action { gap: 0; }
 .segmented > .help-action > .help-tip { padding-right: 4px; }
 .segmented .help-light { width: 24px; height: 24px; min-width: 24px; }
@@ -568,6 +576,7 @@ textarea.input { resize: vertical; min-height: 80px; }
 @media (hover: hover) and (pointer: fine) { .help-light:hover { background: #f8e9b6; border-color: #a88122; }.manual-chapters button:hover { background: #f3f7ed; } }
 @media (max-width: 780px) { .help-light { width: 30px; height: 30px; min-width: 30px; }.manual-layout { grid-template-columns: 1fr; gap: 22px; }.manual-chapters { display: flex; flex-direction: row; overflow-x: auto; max-width: 100%; padding: 3px; border-bottom: 1px solid #dfe7d5; }.manual-chapters button { min-width: 165px; max-width: 200px; flex-shrink: 0; font-size: 11px; }.manual-intro, .manual-layout { padding-left: 18px; padding-right: 18px; }.manual-toolbar { padding-left: 18px; padding-right: 18px; flex-wrap: wrap; }.manual-search { min-width: 100%; }.manual-result-count { padding-left: 18px; }.manual-version-note { margin-left: 18px; margin-right: 18px; }.manual-chapter-heading h3 { font-size: 21px; }.manual-search input { font-size: 16px; }.select-control .input { font-size: 14px; }.topbar .help-action:has(> .mobile-menu) { display: inline-flex; } }
 @media (max-width: 600px) { .topbar { flex-wrap: wrap; height: auto; min-height: 68px; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: 12px; gap: 8px; }.topbar-actions { margin-left: auto; }.breadcrumb { min-width: 0; }.overview-toolbar { flex-wrap: wrap; }.overview-date { gap: 6px; margin-left: auto; }.manual-no-results { min-width: 0; }.manual-layout { min-height: 220px; } }
+@media (max-width: 600px) { .dashboard-heading .help-action > .button:first-child { order: 0; } }
 @media (min-width: 781px) { .help-action:has(> .mobile-menu) { display: none; } }
 @media print { .help-tip, .help-popover { display: none !important; } }
 .login-page { display: grid; grid-template-columns: 1fr 1fr; min-height: 100dvh; }

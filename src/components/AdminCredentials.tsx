@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeyRound, Mail, ShieldCheck, UserRound } from 'lucide-react';
 import { useStore } from '../store';
 import { supabase } from '../lib/supabase';
@@ -9,6 +9,7 @@ export function AdminCredentials({ notify }: { notify: (message: string) => void
   const { profile, demo, online, pending, signOut, sync } = useStore();
   const [name, setName] = useState(profile?.name || '');
   const [currentEmail, setCurrentEmail] = useState(''); const [email, setEmail] = useState('');
+  const emailEdited = useRef(false);
   const [emailPassword, setEmailPassword] = useState(''); const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState(''); const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState<'name' | 'email' | 'password' | null>(null);
@@ -16,11 +17,12 @@ export function AdminCredentials({ notify }: { notify: (message: string) => void
   useEffect(() => { setName(profile?.name || ''); }, [profile?.id, profile?.name]);
   useEffect(() => {
     if (!supabase || profile?.role !== 'admin') return;
+    emailEdited.current = false;
     let active = true;
     void supabase.auth.getUser().then(({ data, error }) => {
       if (!active) return;
       if (error) setError('Impossible de vérifier les informations de votre compte.');
-      else { setCurrentEmail(data.user.email || ''); setEmail(data.user.email || ''); }
+      else { setCurrentEmail(data.user.email || ''); if (!emailEdited.current) setEmail(data.user.email || ''); }
     });
     return () => { active = false; };
   }, [profile?.id, profile?.role]);
@@ -68,7 +70,7 @@ export function AdminCredentials({ notify }: { notify: (message: string) => void
       <form className="panel settings-form" onSubmit={e => { e.preventDefault(); void update('email'); }}>
         <SectionTitle title="Adresse e-mail de connexion" description={currentEmail ? `Adresse actuelle : ${currentEmail}` : 'Votre identifiant de connexion.'} action={<Mail size={19} />} />
         <div className="settings-fields">
-          <Field label="Nouvelle adresse e-mail"><Input type="email" value={email} onChange={e => setEmail(e.target.value)} maxLength={254} autoComplete="email" required disabled={!!busy || demo} /></Field>
+          <Field label="Nouvelle adresse e-mail"><Input type="email" value={email} onChange={e => { emailEdited.current = true; setEmail(e.target.value); }} maxLength={254} autoComplete="email" required disabled={!!busy || demo} /></Field>
           <Field label="Mot de passe actuel pour l’e-mail"><Input type="password" value={emailPassword} onChange={e => setEmailPassword(e.target.value)} autoComplete="current-password" required disabled={!!busy || demo} /></Field>
           <p className="form-note">La nouvelle adresse sera active après validation des liens de confirmation envoyés par Supabase.</p>
         </div><div className="form-footer"><Button type="submit" disabled={!!busy || demo || !online || !email || email.trim().toLowerCase() === currentEmail.toLowerCase()}>{busy === 'email' ? 'Enregistrement…' : 'Modifier mon e-mail'}</Button></div>

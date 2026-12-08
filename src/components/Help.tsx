@@ -46,6 +46,11 @@ export function HelpTip({ content }: { content: HelpContent }) {
   </span>;
 }
 
+export function HelpDisclosure({ title, children, className = '', help }: { title: string; children: ReactNode; className?: string; help: string; }) {
+  const section = useHelpSection();
+  return <div className="help-disclosure"><details className={className}><summary>{title}</summary>{children}</details><HelpTip content={{ title, body: help, section }} /></div>;
+}
+
 function textOf(children: ReactNode): string {
   return Children.toArray(children).map(child => {
     if (typeof child === 'string' || typeof child === 'number') return String(child);

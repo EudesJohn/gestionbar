@@ -24,7 +24,7 @@ export default async function handler(req: Request, res: ServerResponse) {
     const { data: auth, error: authError } = await userClient.auth.getUser(authorization.slice(7));
     if (authError || !auth.user?.email) return reply(401, { error: 'Votre session a expiré. Reconnectez-vous.' });
     const server = createClient(url, serviceKey, options);
-    const { data: profile, error: profileError } = await server.from('profiles').select('role').eq('id', auth.user.id).single();
+    const { data: profile, error: profileError } = await server.from('profiles').select('role,name').eq('id', auth.user.id).single();
     if (profileError || profile?.role !== 'admin') return reply(403, { error: 'Ces paramètres sont réservés à l’administrateur.' });
     let parsed: unknown;
     try {
@@ -50,6 +50,15 @@ export default async function handler(req: Request, res: ServerResponse) {
       const { data: updated, error: updateError } = await server.from('profiles')
         .update({ name }).eq('id', auth.user.id).eq('role', 'admin').select('id,name').single();
       if (updateError || !updated) return reply(409, { error: 'Le nom n’a pas pu être enregistré. Actualisez votre compte avant de réessayer.' });
+      // The trigger keeps the technical service update. Record the authenticated
+      // business action separately so its author is available without changing
+      // or deleting any immutable audit entry.
+      const { error: auditError } = await server.from('audit_log').insert({
+        actor: profile.name, user_id: auth.user.id, action: 'profile.name',
+        detail: `${profile.name} → ${updated.name} · nom affiché`,
+        old_value: { id: auth.user.id, name: profile.name }, new_value: { id: auth.user.id, name: updated.name },
+      });
+      if (auditError) return reply(409, { updated: true, error: 'Votre nom a été enregistré, mais sa confirmation dans le journal a échoué. Actualisez votre compte avant de réessayer.' });
       return reply(200, { id: updated.id, name: updated.name, message: 'Votre nom a été mis à jour.' });
     }
     if (body.action !== 'email' && body.action !== 'password') return reply(422, { error: 'Choisissez une modification valide.' });

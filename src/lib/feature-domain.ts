@@ -28,7 +28,7 @@ export function applyFeatureCommand(data:Data,c:Command,profile:Profile,uid:()=>
   const adjustment=(employeeId:string,month:string,amount:number,reason:string,sourceId:string,originPeriodId:string)=>{if(amount){data.payAdjustments||=[];data.payAdjustments.push({id:uid(),employeeId,month,amount,reason,sourceId,originPeriodId});}};
   switch(c.type){
     case 'product.update':{
-      const p=data.products.find(p=>p.id===c.payload.id);assert(p,'Produit introuvable.');const x=c.payload;nat(x.price);nat(x.cost);nat(x.pack,1000);nat(x.threshold);assert(x.name.trim().length>=2&&x.price>0&&x.pack>0,'Nom, prix et conditionnement obligatoires.');assert(!data.products.some(q=>q.id!==p.id&&q.name.toLowerCase()===x.name.toLowerCase()),'Ce produit existe déjà.');
+      const p=data.products.find(p=>p.id===c.payload.id);assert(p,'Produit introuvable.');const x={...c.payload,name:c.payload.name.trim()};nat(x.price);nat(x.cost);nat(x.pack,1000);nat(x.threshold);assert(Array.from(x.name).length>=2&&Array.from(x.name).length<=150,'Indiquez un nom de produit de 2 à 150 caractères.');assert(x.price>0&&x.pack>0,'Prix et conditionnement obligatoires.');assert(!data.products.some(q=>q.id!==p.id&&q.name.toLowerCase()===x.name.toLowerCase()),'Ce produit existe déjà.');
       assert(x.family==='sobebra'||x.family==='other','Famille invalide.');if(x.family==='sobebra'){nat(x.casePrice||0,1_000_000_000_000);assert((x.casePrice||0)>0,'Prix casier obligatoire.');}
       Object.assign(p,{...x,stock:p.stock,stockUnit:'bottle',pack:x.family==='other'?1:x.pack,casePrice:x.family==='other'?undefined:x.casePrice});return true;
     }
