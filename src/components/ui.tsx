@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useEffect, useId, useRef } from 'react';
+import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement, ReactNode, InputHTMLAttributes, SelectHTMLAttributes } from 'react';
 import { X, ArrowUpRight, LoaderCircle, Search, Inbox, ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -18,7 +18,25 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   const control = isValidElement(children) ? cloneElement(children as ReactElement<{ id?: string; 'aria-labelledby'?: string; 'aria-describedby'?: string }>, { id, 'aria-labelledby': `${id}-label`, 'aria-describedby': hint ? `${id}-hint` : undefined }) : children;
   return <div className="field"><div className="field-heading"><label className="field-label" htmlFor={id} id={`${id}-label`}>{label}</label><HelpTip content={fieldHelp(label, section, hint)} /></div>{control}{hint && <small id={`${id}-hint`}>{hint}</small>}</div>;
 }
-export function Input(props: InputHTMLAttributes<HTMLInputElement>) { const section = useHelpSection(); const input = <input className="input" {...props} />; return !props['aria-labelledby'] && props['aria-label'] ? <span className="input-control">{input}<HelpTip content={fieldHelp(props['aria-label'], section)} /></span> : input; }
+function NumberInput({ value, onChange, required, min, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'value'> & { value: number }) {
+  const [draft, setDraft] = useState({ value, text: value === 0 ? '' : String(value) });
+  // Keep the typed text (including an explicit zero), and follow calculated values from the form.
+  if (!Object.is(value, draft.value)) setDraft({ value, text: value === 0 ? '' : String(value) });
+  // An empty field represents zero only when zero is allowed by its existing minimum.
+  const emptyZero = value === 0 && (min === undefined || Number(min) <= 0);
+  return <input {...props} min={min} required={required && !emptyZero} value={draft.text} onChange={event => {
+    const text = event.currentTarget.value;
+    setDraft({ value: Number(text), text });
+    onChange?.(event);
+  }} />;
+}
+export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
+  const section = useHelpSection();
+  const input = props.type === 'number' && typeof props.value === 'number' && !props.readOnly
+    ? <NumberInput className="input" {...props} value={props.value} />
+    : <input className="input" {...props} />;
+  return !props['aria-labelledby'] && props['aria-label'] ? <span className="input-control">{input}<HelpTip content={fieldHelp(props['aria-label'], section)} /></span> : input;
+}
 export function Select({ children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) { const section = useHelpSection(); return <span className="select-control"><span className="select-wrap"><select className="input" {...props}>{children}</select><ChevronDown size={15} /></span>{!props['aria-labelledby'] && props['aria-label'] && <HelpTip content={fieldHelp(props['aria-label'], section)} />}</span>; }
 export function SearchInput({ value, onChange, placeholder = 'Rechercher…' }: { value: string; onChange: (value: string) => void; placeholder?: string }) { const section = useHelpSection(); return <div className="search-field"><Search size={17} /><input aria-label={placeholder} placeholder={placeholder} value={value} onChange={e => onChange(e.target.value)} />{value && <button type="button" aria-label="Effacer la recherche" onClick={() => onChange('')}><X size={15} /></button>}<HelpTip content={fieldHelp(placeholder, section)} /></div>; }
 export function Empty({ title, text, children }: { title: string; text: string; children?: ReactNode }) { return <div className="empty"><span className="empty-icon"><Inbox size={28} /></span><h3>{title}</h3><p>{text}</p>{children}</div>; }

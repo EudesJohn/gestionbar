@@ -1,0 +1,91 @@
+import { expect, test } from '@playwright/test';
+
+test('new sheet amounts start empty and can be cleared, retyped and saved with no Mobile Money', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Nouvelle fiche', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const cash = dialog.getByLabel('Cash remis', { exact: true });
+  const momo = dialog.getByLabel('Mobile Money remis', { exact: true });
+  for (const label of ['Cash remis', 'Mobile Money remis', 'Dépenses justifiées', 'Crédit client (FCFA)']) {
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveValue('');
+  }
+  await cash.pressSequentially('1200');
+  await expect(cash).toHaveValue('1200');
+  await cash.fill('');
+  await expect(cash).toHaveValue('');
+  await cash.pressSequentially('0');
+  await expect(cash).toHaveValue('0');
+  await momo.focus();
+  await expect(cash).toHaveValue('0');
+  await cash.fill('1000');
+  await cash.press('ControlOrMeta+A');
+  await cash.press('Backspace');
+  await expect(cash).toHaveValue('');
+  await cash.pressSequentially('1000');
+  await dialog.getByLabel('Serveuse', { exact: true }).selectOption({ label: 'Rose Akakpo' });
+  const products = dialog.getByLabel('Ajouter un produit', { exact: true });
+  await products.selectOption((await products.locator('option').filter({ hasText: 'Voddy' }).getAttribute('value'))!);
+  await expect(dialog.locator('.calculation-result').filter({ hasText: 'Manquant imputé' })).toContainText('0 FCFA');
+  await dialog.getByRole('button', { name: 'Valider la fiche', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Fiche validée');
+});
+
+test('product prices start empty while positive price validation and calculated case prices still work', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('navigation').getByRole('button', { name: 'Catalogue produits', exact: true }).click();
+  await page.getByRole('button', { name: 'Ajouter un produit', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const cost = dialog.getByLabel('Prix d’achat unitaire (FCFA)', { exact: true });
+  const price = dialog.getByLabel('Prix de vente unitaire (FCFA)', { exact: true });
+  const casePrice = dialog.getByLabel('Prix de vente du casier (FCFA)', { exact: true });
+  for (const field of [cost, price, casePrice]) await expect(field).toHaveValue('');
+  await expect(dialog.getByLabel('Bouteilles par casier', { exact: true })).toHaveValue('24');
+  await dialog.getByLabel('Nom du produit', { exact: true }).fill('Produit saisie rapide');
+  await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  expect(await price.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+  await price.pressSequentially('500');
+  await expect(casePrice).toHaveValue('12000');
+  await casePrice.fill('');
+  await expect(casePrice).toHaveValue('');
+  expect(await casePrice.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+  await price.fill('600');
+  await expect(casePrice).toHaveValue('14400');
+  await price.fill('-1');
+  expect(await price.evaluate((input: HTMLInputElement) => input.validity.rangeUnderflow)).toBe(true);
+  await price.fill('1000000001');
+  expect(await price.evaluate((input: HTMLInputElement) => input.validity.rangeOverflow)).toBe(true);
+  await price.fill('600');
+  await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  const row = page.getByRole('row').filter({ hasText: 'Produit saisie rapide' });
+  await expect(row).toContainText('0 FCFA');
+  await row.getByRole('button', { name: 'Modifier', exact: true }).click();
+  await expect(dialog.getByLabel('Prix de vente unitaire (FCFA)', { exact: true })).toHaveValue('600');
+  await expect(dialog.getByLabel('Prix de vente du casier (FCFA)', { exact: true })).toHaveValue('14400');
+});
+
+test('a delivery accepts whole cases with an empty loose-bottle field and updates its calculated amount', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('navigation').getByRole('button', { name: 'Stock & inventaire', exact: true }).click();
+  await page.getByRole('button', { name: 'Approvisionner', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const cases = dialog.getByLabel('Quantité — casiers', { exact: true });
+  const bottles = dialog.getByLabel('Quantité — bouteilles', { exact: true });
+  const purchase = dialog.getByLabel('Valeur d’achat totale (FCFA)', { exact: true });
+  await expect(cases).toHaveValue('');
+  await expect(bottles).toHaveValue('');
+  await expect(purchase).toHaveValue('');
+  await cases.pressSequentially('2');
+  await expect(purchase).toHaveValue('21600');
+  await cases.fill('');
+  await expect(cases).toHaveValue('');
+  await expect(purchase).toHaveValue('');
+  await cases.pressSequentially('2');
+  await expect(dialog).toContainText('48 bouteilles au total');
+  await dialog.getByLabel('Fournisseur', { exact: true }).fill('Livraison de test');
+  await dialog.getByRole('button', { name: 'Valider le stock', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Beaufort' })).toContainText('9 casiers 18 bouteilles');
+});
