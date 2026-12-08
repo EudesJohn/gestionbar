@@ -3,17 +3,17 @@ import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { AlertCircle, Check, Download, FileCheck2, LogOut, Plus, Send, ShieldCheck, Trash2, Wine } from 'lucide-react';
 import { useStore } from '../store';
-import { accountableValue, activeSheets, debtTotal, payrollPreview, receivedValue, remainingValue, salesValue, shortageValue, summary } from '../lib/domain';
+import { accountableValue, activeSheets, debtTotal, payrollPreview, prepareDailyProductTotals, receivedValue, remainingValue, salesValue, shortageValue, summary } from '../lib/domain';
 import { dateLabel, fcfa, money, monthLabel, today, uid } from '../lib/format';
 import { exportPayroll, recap } from '../lib/exports';
 import type { Command, DebtKind, Employee, Product, SaleLine, Sheet } from '../types';
-import { Avatar, Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, Select } from './ui';
+import { Avatar, Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, SectionTitle, Select } from './ui';
 import { AmountSheetForm } from './AmountSheetForm';
 import { SheetDetail } from './SheetDetail';
 import { ProductEditor, CentralStockOperation } from './StockPages';
 import { commandLabels } from '../lib/offline';
-import { BottleProductEditor, BottleStockOperation } from './BottleStockPages';
-import { ProductSheetForm } from './ProductSheetForm';
+import { familyOf } from '../lib/business';
+import { BottleProductEditor, BottleStockOperation, integerInput, QuantityInput } from './BottleStockPages';
 import { PayrollPeriodDetail } from './PayrollPeriods';
 
 export type ModalState = { type: 'sheet' | 'employee' | 'product' | 'supply' | 'inventory' | 'debt' | 'closure' | 'account' | 'queue' } | { type: 'sheet-detail' | 'employee-detail' | 'settle' | 'payroll'; id: string; month?: string;slip?:string };
@@ -24,7 +24,7 @@ export function Forms(props: Props) {
   const { modal } = props;
   const { data } = useStore();
   switch (modal.type) {
-    case 'sheet': return data.featureVersion===4?<ProductSheetForm {...props}/>:data.calculationVersion === 3 ? <AmountSheetForm {...props} /> : <LegacySheetForm {...props} />;
+    case 'sheet': return data.featureVersion===4 || data.calculationVersion === 3 ? <AmountSheetForm {...props} /> : <LegacySheetForm {...props} />;
     case 'employee': return <EmployeeForm {...props} />;
     case 'product': return data.featureVersion===4?<BottleProductEditor {...props}/>:data.calculationVersion === 3 ? <ProductEditor {...props} /> : <LegacyProductForm {...props} />;
     case 'supply': case 'inventory': return data.featureVersion===4?<BottleStockOperation {...props} kind={modal.type}/>:data.calculationVersion === 3 ? <CentralStockOperation {...props} kind={modal.type} /> : <LegacyStockForm {...props} inventory={modal.type === 'inventory'} />;
@@ -111,9 +111,19 @@ function EmployeeDetail({ close, notify, id }: Props & { id: string }) {
 }
 function ClosureForm({ date, close, notify }: Props) {
   const { data, profile } = useStore(); const sheets = activeSheets(data, date); const totals = summary(sheets); const existing = data.closures.find(c => c.date === date); const { submit, busy, error } = useSubmit(close, notify); const [note, setNote] = useState('');
+  const known = new Map<string, { sold: number; casesSold: number }>();
+  for (const sheet of sheets) for (const line of sheet.lines) { const row = known.get(line.productId) || { sold: 0, casesSold: 0 }; row.sold += line.sold; row.casesSold += line.casesSold || 0; known.set(line.productId, row); }
+  const [productCounts, setProductCounts] = useState(() => data.products.map(product => {
+    const saved = existing?.productTotals?.find(row => row.productId === product.id);
+    const detailed = known.get(product.id);
+    return { productId: product.id, sold: saved?.sold ?? detailed?.sold ?? 0, casesSold: saved?.casesSold ?? detailed?.casesSold ?? 0 };
+  }));
+  const productReportReady = data.featureVersion === 4 && data.dailyProductReportVersion === 1;
+  const productReport = prepareDailyProductTotals(data, sheets, productCounts);
+  const productReportError = productReportReady && !existing ? productReport.error : '';
   const unexplained = sheets.reduce((sum, sheet) => sum + accountableValue(sheet), 0) - totals.cash - totals.momo - totals.expense - totals.credit - totals.shortage;
   return <Modal title="Clôture de la journée" description={dateLabel(date)} onClose={close} wide>
-    <form onSubmit={e => { e.preventDefault(); void submit({ type: 'day.close', payload: { date, note } }, 'Journée clôturée. Les fiches sont maintenant verrouillées.'); }}>
+    <form onSubmit={e => { e.preventDefault(); void submit({ type: 'day.close', payload: { date, note, productTotals: productReportReady ? productCounts : undefined } }, 'Journée clôturée. Les fiches et les quantités totales sont maintenant verrouillées.'); }}>
       <div className="modal-body"><div className="table-scroll"><table>
         <thead><tr><th>Serveuse</th><th className="numeric">Remis</th><th className="numeric">Dépenses</th><th className="numeric">Dettes</th><th className="numeric">Manquant</th></tr></thead>
         <tbody>{sheets.map(s => <tr key={s.id}><td>{data.employees.find(e => e.id === s.employeeId)?.name}</td><td className="numeric">{money(s.cash + s.momo)}</td><td className="numeric">{money(s.expense)}</td><td className="numeric">{money(s.credit)}</td><td className="numeric">{money(s.shortage)}</td></tr>)}</tbody>
@@ -121,9 +131,24 @@ function ClosureForm({ date, close, notify }: Props) {
       </table></div>
       <div className="calculation-result"><span><FileCheck2 size={19} />Écart non expliqué</span><strong>{fcfa(unexplained)}</strong></div>
       <p className="form-note">Chaque fiche est rapprochée selon sa règle de calcul enregistrée. {data.featureVersion === 4 ? 'Les fiches détaillées comparent les ventes au cash, au Momo, aux dépenses, aux crédits et aux manquants imputés. Les invendus restent en stock.' : 'Les fiches en montants comparent la marchandise prise au cash, au Momo, aux dépenses, aux crédits et aux manquants imputés.'}</p>
+      {productReportReady && !existing && <section className="panel secondary-section">
+        <SectionTitle title="Quantités totales vendues par boisson" description="Saisissez le total de toute la journée, toutes serveuses confondues. Les fiches détaillées sont déjà préremplies ; ajoutez les quantités des fiches au montant global." />
+        {data.products.map(product => {
+          const count = productCounts.find(row => row.productId === product.id) || { productId: product.id, sold: 0, casesSold: 0 };
+          const detailed = known.get(product.id) || { sold: 0, casesSold: 0 };
+          return <div className="inventory-entry" key={product.id}>
+            <div className="form-section-heading"><h3>{product.name}</h3><span>{detailed.sold ? `${detailed.sold} déjà détaillée(s)` : 'Aucune fiche détaillée'}</span></div>
+            <QuantityInput product={product} label={`Total vendu ${product.name}`} value={count.sold} onChange={sold => setProductCounts(rows => rows.map(row => row.productId === product.id ? { ...row, sold } : row))} />
+            {familyOf(product) === 'sobebra' && <Field label={`Casiers vendus — ${product.name}`}><Input {...integerInput} min={detailed.casesSold} max={Math.floor(count.sold / product.pack)} value={count.casesSold} onChange={event => setProductCounts(rows => rows.map(row => row.productId === product.id ? { ...row, casesSold: Number(event.target.value) } : row))} /></Field>}
+          </div>;
+        })}
+        <div className={`calculation-result ${productReport.actual === productReport.expected ? '' : 'invalid'}`}><span>Total des ventes selon les quantités<br />Montant total des fiches<strong>{fcfa(productReport.expected)}</strong></span><strong>{fcfa(productReport.actual)}</strong></div>
+        <ErrorMessage error={productReportError} />
+      </section>}
+      {productReportReady && existing?.productTotals?.length ? <section className="panel secondary-section"><SectionTitle title="Totaux de boissons enregistrés" description="Quantités récapitulées pour toute la journée." /><div className="table-scroll"><table><thead><tr><th>Boisson</th><th className="numeric">Unités</th><th className="numeric">Casiers</th><th className="numeric">Ventes</th></tr></thead><tbody>{existing.productTotals.map(row => <tr key={row.productId}><td>{row.name}</td><td className="numeric">{row.sold}</td><td className="numeric">{row.casesSold || '—'}</td><td className="numeric">{fcfa(row.amount)}</td></tr>)}</tbody></table></div></section> : null}
       {existing ? <div className="success-box"><ShieldCheck size={18} />Journée clôturée. {existing.note}</div> : <Field label="Rappels et justification des absences"><textarea className="input" rows={3} value={note} onChange={e => setNote(e.target.value)} placeholder="Indiquez les absences et les informations utiles au promoteur…" /></Field>}
       <ErrorMessage error={error} /></div>
-      <div className="form-footer"><Button type="button" variant="secondary" icon={Send} onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(recap(data, sheets, date))}`, '_blank', 'noopener,noreferrer')}>Partager le récapitulatif</Button>{!existing && profile && ['admin', 'manager'].includes(profile.role) && <Button type="submit" disabled={busy || !sheets.length || unexplained !== 0}>Clôturer la journée</Button>}</div>
+      <div className="form-footer"><Button type="button" variant="secondary" icon={Send} onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(recap(data, sheets, date))}`, '_blank', 'noopener,noreferrer')}>Partager le récapitulatif</Button>{!existing && profile && ['admin', 'manager'].includes(profile.role) && <Button type="submit" disabled={busy || !sheets.length || unexplained !== 0 || !!productReportError}>Clôturer la journée</Button>}</div>
     </form>
   </Modal>;
 }

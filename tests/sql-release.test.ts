@@ -55,15 +55,16 @@ async function snapshot() {
 }
 
 describe.sequential('complete SQL file for Supabase SQL Editor', () => {
-  it.each([5, 7, 10, 12, 13])('updates a base at migration %i and safely accepts a second execution', async through => {
+  it.each([5, 7, 10, 12, 13, 14, 15])('updates a base at migration %i and safely accepts a second execution', async through => {
     await fixture(through);
     const result = await db!.exec(sql);
     const controls = result.at(-1)!.rows[0] as Record<string, unknown>;
-    expect(controls.resultat).toBe('Livraison SQL 006 a 013 terminee');
+    expect(controls.resultat).toBe('Livraison SQL 006 a 015 terminee');
     for (const [key, value] of Object.entries(controls)) if (key.endsWith('_ok')) expect(value, key).toBe(true);
     await user();
     let data = await snapshot();
     expect(data.featureVersion).toBe(4);
+    expect(data.dailyProductReportVersion).toBe(1);
     expect(data.products.find(p => p.id === product)).toMatchObject({ stock: 240, cost: 600, price: 800, pack: 24, family: 'sobebra', stockUnit: 'bottle' });
     const fine = randomUUID(), period = randomUUID();
     await command('debt.create', { id: randomUUID(), employeeId: employee, date: '2026-01-10', kind: 'shortage', amount: 5000, note: 'Manquant historique' });
@@ -83,6 +84,32 @@ describe.sequential('complete SQL file for Supabase SQL Editor', () => {
     await db!.exec('set role authenticated'); await user(manager);
     await expect(command('punishment.validate', { id: fine })).rejects.toThrow('administrateur');
     await expect(command('employee.salary', { id: employee, salary: 1 })).rejects.toThrow('administrateur');
+  }, 60000);
+
+  it('saves daily product totals for amount sheets without changing their finances or manager ledger', async () => {
+    await fixture(13);
+    await db!.exec(sql);
+    await db!.exec('set role authenticated'); await user();
+    const date = '2026-01-10';
+    await command('manager.entrust', { id: randomUUID(), managerId: manager, date, note: 'Remise de marchandises', lines: [{ productId: product, quantity: 30 }] });
+    await command('sheet.create', { id: randomUUID(), mode: 'amount', date, employeeId: employee, managerId: manager, merchandiseValue: 24000, cash: 23000, momo: 0, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '', clientCredits: [], note: '' });
+    const before = await snapshot();
+    const payload = { date, note: '', productTotals: [{ productId: product, sold: 29, casesSold: 0 }] };
+    await expect(command('day.close', payload)).rejects.toThrow('quantités saisies');
+    expect((await snapshot()).closures).toHaveLength(0);
+    payload.productTotals[0].sold = 30;
+    await command('day.close', payload);
+    const after = await snapshot();
+    expect(after.closures[0].productTotals).toMatchObject([{ productId: product, sold: 30, amount: 24000, costAmount: 18000 }]);
+    expect(after.sheets).toEqual(before.sheets);
+    expect(after.debts).toEqual(before.debts);
+    expect(after.managerLedger).toEqual(before.managerLedger);
+    expect(after.products).toEqual(before.products);
+    const statistics = await db!.query<{ result: { products: { id: string; units: number; sales: number; gain: number }[] } }>('select public.sales_statistics($1,$1,null) result', [date]);
+    expect(statistics.rows[0].result.products.find(row => row.id === product)).toMatchObject({ units: 30, sales: 24000, gain: 6000 });
+    await user(manager);
+    const managerData = await snapshot();
+    expect(managerData.closures[0].productTotals).toMatchObject([{ productId: product, sold: 30, amount: 24000, cost: 0, costAmount: 0 }]);
   }, 60000);
 
   it('rolls back preceding stages and the stock conversion if an intermediate stage is incomplete', async () => {

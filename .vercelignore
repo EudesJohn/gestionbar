@@ -1,4 +1,5 @@
 .env*
+NETTOYAGE_*.sql
 .git/
 .local/
 node_modules/

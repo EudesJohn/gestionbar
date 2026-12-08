@@ -6,7 +6,7 @@ test('new sheet amounts start empty and can be cleared, retyped and saved with n
   const dialog = page.getByRole('dialog');
   const cash = dialog.getByLabel('Cash remis', { exact: true });
   const momo = dialog.getByLabel('Mobile Money remis', { exact: true });
-  for (const label of ['Cash remis', 'Mobile Money remis', 'Dépenses justifiées', 'Crédit client (FCFA)']) {
+  for (const label of ['Marchandise prise / vente totale', 'Cash remis', 'Mobile Money remis', 'Dépenses justifiées']) {
     await expect(dialog.getByLabel(label, { exact: true })).toHaveValue('');
   }
   await cash.pressSequentially('1200');
@@ -23,12 +23,11 @@ test('new sheet amounts start empty and can be cleared, retyped and saved with n
   await expect(cash).toHaveValue('');
   await cash.pressSequentially('1000');
   await dialog.getByLabel('Serveuse', { exact: true }).selectOption({ label: 'Rose Akakpo' });
-  const products = dialog.getByLabel('Ajouter un produit', { exact: true });
-  await products.selectOption((await products.locator('option').filter({ hasText: 'Voddy' }).getAttribute('value'))!);
-  await expect(dialog.locator('.calculation-result').filter({ hasText: 'Manquant imputé' })).toContainText('0 FCFA');
+  await dialog.getByLabel('Marchandise prise / vente totale', { exact: true }).fill('1000');
+  await expect(dialog.locator('.calculation-result').filter({ hasText: 'Manquant de la serveuse' })).toContainText('0 FCFA');
   await dialog.getByRole('button', { name: 'Valider la fiche', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  await expect(page.getByRole('status')).toContainText('Fiche validée');
+  await expect(page.getByRole('status')).toContainText('Fiche enregistrée');
 });
 
 test('product prices start empty while positive price validation and calculated case prices still work', async ({ page }) => {

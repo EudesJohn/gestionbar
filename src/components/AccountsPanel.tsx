@@ -60,11 +60,12 @@ export function AccountsPanel({ notify }: { notify: (message: string) => void })
   </>;
 }
 
-function CreateAccount({ close, notify }: { close: () => void; notify: (message: string) => void }) {
+export function CreateAccount({ close, notify, managerOnly = false, onCreated }: { close: () => void; notify: (message: string) => void; managerOnly?: boolean; onCreated?: (id: string) => void }) {
   const { sync } = useStore();
   const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [role, setRole] = useState<Role>('manager'); const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const accountRole = managerOnly ? 'manager' : role;
 
   const submit = async () => {
     setBusy(true); setError('');
@@ -74,27 +75,27 @@ function CreateAccount({ close, notify }: { close: () => void; notify: (message:
       if (sessionError || !session.session) throw new Error('Votre session a expiré. Reconnectez-vous.');
       const response = await fetch('/api/accounts', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.session.access_token}` },
-        body: JSON.stringify({ name, email, password, role }),
+        body: JSON.stringify({ name, email, password, role: accountRole }),
       });
       const result = await response.json();
       if (!response.ok) {
         if (result.created) { setPassword(''); await sync(); }
         throw new Error(result.error || 'Création impossible. Réessayez.');
       }
-      setPassword(''); await sync(); close();
+      setPassword(''); await sync(); onCreated?.(result.id); close();
       notify(`Compte de ${name.trim()} créé. La personne peut se connecter avec les identifiants définis.`);
     } catch (e) { setError(e instanceof Error ? e.message : 'Création impossible.'); }
     finally { setBusy(false); }
   };
-  return <Modal title="Créer un compte" description="Définissez les identifiants de connexion de votre collaborateur." onClose={() => !busy && close()}>
+  return <Modal title={managerOnly ? 'Créer un gérant' : 'Créer un compte'} description="Définissez les identifiants de connexion de votre collaborateur." onClose={() => !busy && close()}>
     <form onSubmit={e => { e.preventDefault(); void submit(); }}><div className="modal-body">
       <Field label="Nom de l’utilisateur"><Input value={name} onChange={e => setName(e.target.value)} minLength={2} maxLength={150} required autoComplete="off" placeholder="Ex. Robert Adé" /></Field>
       <Field label="Adresse e-mail de connexion"><Input type="email" value={email} onChange={e => setEmail(e.target.value)} maxLength={254} required autoComplete="off" placeholder="gerant@votrebar.com" /></Field>
       <Field label="Mot de passe" hint="Au moins 15 caractères, maximum 72 octets. Communiquez les identifiants directement à cette personne."><Input type={visible ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} minLength={15} maxLength={72} required autoComplete="new-password" /></Field>
       <Button type="button" variant="ghost" icon={visible ? EyeOff : Eye} onClick={() => setVisible(v => !v)}>{visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}</Button>
-      <Field label="Rôle"><Select value={role} onChange={e => setRole(e.target.value as Role)}><option value="manager">Gérant — gestion quotidienne</option><option value="admin">Administrateur — accès complet</option></Select></Field>
-      {role === 'admin' && <div className="info-box"><ShieldCheck size={18} /><p>Ce compte pourra créer d’autres utilisateurs et gérer les salaires.</p></div>}
+      <Field label="Rôle"><Select value={accountRole} disabled={managerOnly} onChange={e => setRole(e.target.value as Role)}><option value="manager">Gérant — gestion quotidienne</option><option value="admin">Administrateur — accès complet</option></Select></Field>
+      {accountRole === 'admin' && <div className="info-box"><ShieldCheck size={18} /><p>Ce compte pourra créer d’autres utilisateurs et gérer les salaires.</p></div>}
       <ErrorMessage error={error} />
-    </div><FormFooter busy={busy} onClose={close} label="Créer le compte" /></form>
+    </div><FormFooter busy={busy} onClose={close} label={managerOnly ? 'Créer le gérant' : 'Créer le compte'} /></form>
   </Modal>;
 }

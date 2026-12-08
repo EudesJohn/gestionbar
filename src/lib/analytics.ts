@@ -1,5 +1,5 @@
 import type { Data } from '../types';
-import { activeSheets, receivedValue, summary } from './domain';
+import { activeSheets, declaredProductSales, productCostAmount, receivedValue, summary } from './domain';
 import { dateLabel, monthLabel, shiftDate } from './format';
 import { lineAmount } from './business';
 
@@ -30,6 +30,7 @@ export function analyze(data: Data, from: string, to: string, grouping: Grouping
   if (!dates.length) throw new Error('Choisissez une période valide de 1 à 366 jours.');
   const allSheets = activeSheets(data);
   const sheets = allSheets.filter(sheet => sheet.date >= from && sheet.date <= to);
+  const productSales = declaredProductSales(data, from, to);
   const totals = summary(sheets);
   const previousFrom = shiftDate(from, -dates.length);
   const previousTo = shiftDate(from, -1);
@@ -40,7 +41,7 @@ export function analyze(data: Data, from: string, to: string, grouping: Grouping
     const daySheets = byDate.get(date) || [];
     return {
       date, ...summary(daySheets), records: daySheets.length,
-      margin: daySheets.reduce((sum, sheet) => sum + sheet.lines.reduce((s, l) => s + lineAmount(l)-l.sold*l.cost, 0), 0),
+      margin: productSales.filter(line => line.date === date).reduce((sum, line) => sum + lineAmount(line) - productCostAmount(line), 0),
       previousSales: summary(byDate.get(shiftDate(date, -dates.length)) || []).sales,
     };
   });
@@ -55,8 +56,8 @@ export function analyze(data: Data, from: string, to: string, grouping: Grouping
     return { label, detail, sales: days.reduce((s, d) => s + d.sales, 0), previous: days.reduce((s, d) => s + d.previousSales, 0), cash: days.reduce((s, d) => s + d.cash, 0), momo: days.reduce((s, d) => s + d.momo, 0), margin: days.reduce((s, d) => s + d.margin, 0), expense: days.reduce((s, d) => s + d.expense, 0), shortage: days.reduce((s, d) => s + d.shortage, 0), credit: days.reduce((s, d) => s + d.credit, 0) };
   });
   const products = data.products.map(product => {
-    const lines = sheets.flatMap(sheet => sheet.lines.filter(line => line.productId === product.id));
-    return { id: product.id, name: product.name, category: product.category, sales: lines.reduce((sum, line) => sum + lineAmount(line), 0), units: lines.reduce((sum, line) => sum + line.sold, 0), margin: lines.reduce((sum, line) => sum + lineAmount(line)-line.sold*line.cost, 0) };
+    const lines = productSales.filter(line => line.productId === product.id);
+    return { id: product.id, name: product.name, category: product.category, sales: lines.reduce((sum, line) => sum + lineAmount(line), 0), units: lines.reduce((sum, line) => sum + line.sold, 0), margin: lines.reduce((sum, line) => sum + lineAmount(line)-productCostAmount(line), 0) };
   }).filter(product => product.units > 0).sort((a, b) => b.sales - a.sales);
   const employees = data.employees.map(employee => {
     const individual = sheets.filter(sheet => sheet.employeeId === employee.id);
@@ -68,8 +69,9 @@ export function analyze(data: Data, from: string, to: string, grouping: Grouping
   const margin = daily.reduce((sum, day) => sum + day.margin, 0);
   const bestDay = daily.filter(day => day.records > 0).sort((a, b) => b.sales - a.sales)[0];
   const recordedDays = daily.filter(day => day.records > 0).length;
-  const amountSheets = sheets.filter(sheet => sheet.mode === 'amount');
-  const importedSales = sheets.reduce((sum, sheet) => sum + (sheet.mode === 'amount' ? sheet.importedValue || 0 : sheet.lines.filter(l => data.products.find(p => p.id === l.productId)?.category === 'Importée').reduce((s, l) => s + lineAmount(l), 0)), 0);
+  const reportedDates = new Set((data.closures || []).filter(closure => closure.productTotals?.length).map(closure => closure.date));
+  const amountSheets = sheets.filter(sheet => sheet.mode === 'amount' && !reportedDates.has(sheet.date));
+  const importedSales = productSales.filter(line => data.products.find(product => product.id === line.productId)?.category === 'Importée').reduce((sum, line) => sum + lineAmount(line), 0) + amountSheets.reduce((sum, sheet) => sum + (sheet.importedValue || 0), 0);
   const importedUnknown = amountSheets.filter(sheet => sheet.importedValue === null || sheet.importedValue === undefined).reduce((sum, sheet) => sum + (sheet.merchandiseValue || 0), 0);
   const marginAvailable = amountSheets.length === 0;
   return {

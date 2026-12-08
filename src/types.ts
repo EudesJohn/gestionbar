@@ -38,7 +38,9 @@ export interface Payroll {
   deductions: number; net: number; paidOn: string; allocations: { debtId: string; amount: number }[];
 }
 export interface Audit { id: string; date: string; actor: string; action: string; detail: string }
-export interface Closure { id: string; date: string; closedAt: string; note: string }
+export interface ProductSalesEntry { productId: string; date?: string; sold: number; casesSold?: number; price: number; cost: number; casePrice?: number | null; amount: number; costAmount?: number }
+export interface DailyProductTotal extends ProductSalesEntry { name: string }
+export interface Closure { id: string; date: string; closedAt: string; note: string; productTotals?: DailyProductTotal[] }
 export interface CustodyLine { productId: string; quantity: number; price: number; stockUnit: 'case' | 'bottle'; pack?: number; casePrice?: number | null; amount?: number }
 export interface ManagerEntry {
   id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'deposit' | 'repayment' | 'reversal';
@@ -71,6 +73,7 @@ export interface Data {
   pendingOperations?: number;
   calculationVersion?: number;
   featureVersion?: number;
+  dailyProductReportVersion?: number;
   employees: Employee[]; products: Product[]; sheets: Sheet[]; debts: Debt[];
   settlements: Settlement[]; movements: Movement[]; payrolls: Payroll[];
   audit: Audit[]; closures: Closure[]; settings: Settings;
@@ -105,7 +108,7 @@ export type Command =
   | { type: 'debt.create'; payload: Debt }
   | { type: 'debt.settle'; payload: { id: string; amount: number; method: 'cash' | 'momo'; note: string; date: string } }
   | { type: 'payroll.pay'; payload: { employeeId: string; month: string; bonus: number } }
-  | { type: 'day.close'; payload: { date: string; note: string } }
+  | { type: 'day.close'; payload: { date: string; note: string; productTotals?: { productId: string; sold: number; casesSold: number }[] } }
   | { type: 'settings.update'; payload: Settings }
   | { type: 'profile.role'; payload: { id: string; role: Role } }
   | CustodyCommand;

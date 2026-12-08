@@ -25,24 +25,23 @@ test('dashboard, navigation and document exports work', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('a product sheet updates bottles once, creates the shortage and survives reload', async ({ page }) => {
+test('an amount sheet preserves physical stock, creates the shortage and closes with daily product totals', async ({ page }) => {
+  test.setTimeout(60000);
   await page.goto('/');
   await page.getByRole('button', { name: 'Nouvelle fiche', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Serveuse', { exact: true }).selectOption({ label: 'Rose Akakpo' });
   await dialog.getByLabel('Compte du gérant',{exact:true}).selectOption('demo-manager');
-  await dialog.getByLabel('Ajouter un produit',{exact:true}).selectOption((await dialog.getByLabel('Ajouter un produit',{exact:true}).locator('option').filter({hasText:'Voddy'}).getAttribute('value'))!);
-  await dialog.getByLabel('Reçu Voddy — unités',{exact:true}).fill('100');
-  await dialog.getByLabel('Vendu Voddy — unités',{exact:true}).fill('100');
+  await dialog.getByLabel('Marchandise prise / vente totale', { exact: true }).fill('100000');
   await dialog.getByLabel('Cash remis', { exact: true }).fill('80000');
   await dialog.getByLabel('Mobile Money remis', { exact: true }).fill('15000');
-  await expect(dialog.locator('.calculation-result').filter({hasText:'Manquant imputé'})).toContainText('5 000 FCFA');
+  await expect(dialog.locator('.calculation-result').filter({hasText:'Manquant de la serveuse'})).toContainText('5 000 FCFA');
   await dialog.getByRole('button', { name: 'Valider la fiche', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  await expect(page.getByRole('status')).toContainText('Fiche validée');
+  await expect(page.getByRole('status')).toContainText('Fiche enregistrée');
   await page.getByRole('navigation').getByRole('button', { name: 'Stock & inventaire', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Beaufort' }).locator('td').nth(1)).toHaveText('7 casiers 18 bouteilles');
-  await expect(page.getByRole('row').filter({ hasText: 'Voddy' }).locator('td').nth(1)).toHaveText('0 unités');
+  await expect(page.getByRole('row').filter({ hasText: 'Voddy' }).locator('td').nth(1)).toHaveText('100 unités');
   await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Fiche de Rose Akakpo' })).toContainText('80 000');
   await page.getByRole('navigation').getByRole('button', { name: 'Dettes & manquants', exact: true }).click();
@@ -55,6 +54,19 @@ test('a product sheet updates bottles once, creates the shortage and survives re
   await page.reload();
   await page.getByRole('navigation').getByRole('button', { name: 'Dettes & manquants', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Rose Akakpo' })).toContainText('4 800 FCFA');
+  await page.getByRole('navigation').getByRole('button', { name: 'Tableau de bord', exact: true }).click();
+  await page.locator('.attention-item').filter({ hasText: 'Clôture de la journée' }).click();
+  const closure = page.getByRole('dialog', { name: 'Clôture de la journée', exact: true });
+  const totalVoddy = closure.getByLabel('Total vendu Voddy — unités', { exact: true });
+  const detailedVoddy = Number(await totalVoddy.inputValue());
+  await expect(closure.getByRole('button', { name: 'Clôturer la journée', exact: true })).toBeDisabled();
+  await totalVoddy.fill(String(detailedVoddy + 100));
+  await closure.getByRole('button', { name: 'Clôturer la journée', exact: true }).click();
+  await expect(closure).not.toBeVisible();
+  await page.reload();
+  await page.locator('.attention-item').filter({ hasText: 'Journée clôturée' }).click();
+  await expect(closure.getByRole('row').filter({ hasText: 'Voddy' })).toContainText(String(detailedVoddy + 100));
+  await expect(closure.getByRole('heading', { name: 'Totaux de boissons enregistrés', exact: true })).toBeVisible();
 });
 
 test('phone layout stays within viewport and supports forms', async ({ page }) => {

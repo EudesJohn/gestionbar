@@ -13,6 +13,7 @@ playwright-report/
 !.env.example
 
 # Private operational documents and local exports.
+NETTOYAGE_*.sql
 docs/private/
 docs/internal/
 docs/MISE_EN_SERVICE.md

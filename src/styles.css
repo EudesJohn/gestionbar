@@ -419,6 +419,9 @@ textarea.input { resize: vertical; min-height: 80px; }
 .calculation-result.invalid { background: #fdf0ea; color: #b47660; border-color: #f0d7ca; }
 .form-note { font-size: 10px; line-height: 1.9; color: #9cab87; margin: 14px 0; }
 .form-error { background: #fff0ed; color: #a65345; border: 1px solid #f0d4cb; padding: 13px 15px; border-radius: 7px; font-size: 12px; margin: 15px 0 0; line-height: 1.6; }
+.form-error-wrap { display: flex; align-items: center; gap: 8px; }
+.form-error-wrap > .form-error { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.form-error-wrap > .help-tip { flex: 0 0 auto; }
 .form-error + .button { margin-top: 15px; }
 .detail-callout { text-align: center; background: #f9f6ee; border: 1px solid #eee7d7; border-radius: 8px; padding: 24px; margin-bottom: 25px; }
 .detail-callout > span { color: #a99e81; font-size: 11px; }

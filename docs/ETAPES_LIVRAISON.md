@@ -158,10 +158,14 @@ Les exécutions ciblées recouvrent une partie de la suite complète ; les nombr
 
 Les nouvelles migrations sont versionnées et testées localement ; leur présence dans le dépôt ne les applique pas à un projet distant.
 
-Pour une exécution dans SQL Editor, le [fichier SQL complet](../supabase/livraison_complete.sql) rassemble les migrations 006 à 012 avec leurs contrôles de prérequis et une transaction commune. Il convient à la base existante après 001 à 005 et détecte les étapes déjà installées. Les consignes sont dans [EXECUTER_SQL.md](EXECUTER_SQL.md). Génération : `npm run build:sql` ; vérification PostgreSQL locale : `npm run test:sql`.
+Pour une exécution dans SQL Editor, le [fichier SQL complet](../supabase/livraison_complete.sql) rassemble les migrations 006 à 015 avec leurs contrôles de prérequis et une transaction commune. Il convient à la base existante après 001 à 005 et détecte les étapes déjà installées. Les consignes sont dans [EXECUTER_SQL.md](EXECUTER_SQL.md). Génération : `npm run build:sql` ; vérification PostgreSQL locale : `npm run test:sql`.
+
+La migration 014 active le rapport des quantités totales vendues par boisson lors de la clôture, toutes serveuses confondues. Les quantités déjà saisies par produit sont incluses et les fiches au montant global sont complétées au niveau de la journée. Les montants des fiches et du compte gérant restent inchangés.
+
+La migration 015 corrige une référence SQL ambiguë qui empêchait la validation de ce rapport et réserve les coûts d’achat des totaux enregistrés à l’admin. Elle est réexécutable et ne réécrit aucune donnée métier.
 
 1. Synchroniser les opérations en attente des appareils encore sur l’ancienne version, puis fermer ces anciennes sessions pendant la mise à jour.
-2. Appliquer, après 001 à 007, les fichiers 008, 009, 010, 011 et 012, dans cet ordre, via le mécanisme de migrations habituel du projet ou l’éditeur SQL Supabase.
+2. Appliquer, après 001 à 007, les fichiers 008 à 015, dans cet ordre, via le mécanisme de migrations habituel du projet ou l’éditeur SQL Supabase.
 3. Publier le build de l’application et accepter sa mise à jour sur les téléphones.
 4. Vérifier les familles et prix du catalogue, puis effectuer un inventaire initial de tout le stock physique, comptoir compris.
 

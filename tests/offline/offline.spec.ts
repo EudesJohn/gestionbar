@@ -9,12 +9,13 @@ const admin: Profile = { id: '10000000-0000-4000-8000-000000000001', name: 'Admi
 const manager: Profile = { id: '10000000-0000-4000-8000-000000000002', name: 'Gérant Test', role: 'manager' };
 const password = 'offline-test-password-only';
 const emailFor = (profile: Profile) => `${profile.role}@test.example`;
-function backend(modern = false) {
+function backend(modern = false, { withoutManager = false }: { withoutManager?: boolean } = {}) {
   let data = emptyData(); data.securityVersion = 1;
+  const profiles: Profile[] = withoutManager ? [admin] : [admin, manager];
   data.employees.push({ id: crypto.randomUUID(), name: 'Rose Test', hiredOn: today(), salary: 30000, status: 'active', phone: '', sponsor: '', color: '#ddd', restDay: 0 });
   data.products.push({ id: crypto.randomUUID(), name: 'Casier Test', category: 'Locale', pack: 1, stockUnit: 'case', stock: 100, price: 6000, cost: 4000, threshold: 2 });
   if(modern){data.featureVersion=4;data.settings.paymentDelayDays=5;data.employees[0].hiredOn='2026-01-01';Object.assign(data.products[0],{family:'sobebra',pack:24,stockUnit:'bottle',stock:240,price:800,cost:600,casePrice:19200});data.inventoryBaselines=[{productId:data.products[0].id,quantity:240,at:'2026-01-01T00:00:00.000Z'}];}
-  data = applyCommand(data, { type: 'manager.entrust', payload: { id: crypto.randomUUID(), date: today(), managerId: manager.id, note: 'Remise initiale', lines: [{ productId: data.products[0].id, quantity: 10 }] } }, admin);
+  if (!withoutManager) data = applyCommand(data, { type: 'manager.entrust', payload: { id: crypto.randomUUID(), date: today(), managerId: manager.id, note: 'Remise initiale', lines: [{ productId: data.products[0].id, quantity: 10 }] } }, admin);
   const receipts = new Map<string, Command>();
   const sockets = new Map<WebSocketRoute, { topic: string; join_ref?: string }>();
   let loseNextResponse = false; let rejectNext = false;
@@ -51,7 +52,7 @@ function backend(modern = false) {
         const gate = snapshotGate; snapshotGate = undefined; if (gate) await gate();
         const snapshot = structuredClone(data);
         if (actor.role === 'manager') { snapshot.products.forEach(p => p.cost = 0); snapshot.employees.forEach(e => e.salary = 0); snapshot.audit = []; }
-        return json({ data: snapshot, profile: actor, profiles: [admin, manager] });
+        return json({ data: snapshot, profile: actor, profiles });
       }
       if (url.pathname.endsWith('/apply_command')) {
         const { p_id: id, p_command: command } = route.request().postDataJSON() as { p_id: string; p_command: Command };
@@ -66,7 +67,7 @@ function backend(modern = false) {
       return json(null);
     });
   };
-  return { attach, get data() { return data; }, get receipts() { return receipts; }, get subscribers() { return sockets.size; }, push, loseResponse: () => { loseNextResponse = true; }, reject: () => { rejectNext = true; },
+  return { attach, get data() { return data; }, get receipts() { return receipts; }, get subscribers() { return sockets.size; }, push, addProfile: (profile: Profile) => { profiles.push(profile); push(); }, loseResponse: () => { loseNextResponse = true; }, reject: () => { rejectNext = true; },
     holdNextSnapshot: () => {
       let release!: () => void, begin!: () => void;
       const held = new Promise<void>(resolve => { release = resolve; });
@@ -97,6 +98,60 @@ async function sale(page: Page) {
   await dialog.getByRole('button', { name: 'Valider la fiche', exact: true }).click();
   await expect(dialog).not.toBeVisible();
 }
+
+test('an administrator creates and selects the first manager from the empty manager account', async ({ page, context }) => {
+  const server = backend(true, { withoutManager: true }); await server.attach(context);
+  let attempts = 0;
+  const created: Profile = { id: '10000000-0000-4000-8000-000000000003', name: 'Premier Gérant', role: 'manager' };
+  await context.route('**/api/accounts', async route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ name: created.name, role: 'manager' });
+    expect(route.request().headers().authorization).toMatch(/^Bearer /);
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Cette adresse est déjà utilisée.' }) });
+    server.addProfile(created);
+    return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ...created, email: body.email }) });
+  });
+  await page.goto('/'); await signIn(page); await ready(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Ouvrir le menu', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Confier des casiers', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Créer un gérant', exact: true }).click();
+  let form = page.getByRole('dialog', { name: 'Créer un gérant', exact: true });
+  await form.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await expect(form).not.toBeVisible(); expect(attempts).toBe(0);
+  await page.getByRole('button', { name: 'Créer un gérant', exact: true }).click();
+  form = page.getByRole('dialog', { name: 'Créer un gérant', exact: true });
+  await expect(form.getByLabel('Rôle', { exact: true })).toHaveValue('manager');
+  await expect(form.getByLabel('Rôle', { exact: true })).toBeDisabled();
+  await form.getByLabel('Nom de l’utilisateur', { exact: true }).fill(created.name);
+  await form.getByLabel('Adresse e-mail de connexion', { exact: true }).fill('first-manager@test.example');
+  await form.getByLabel('Mot de passe', { exact: true }).fill('manager-creation-test-only');
+  await form.getByRole('button', { name: 'Créer le gérant', exact: true }).click();
+  await expect(form.getByRole('alert')).toContainText('adresse est déjà utilisée');
+  await expect(form).toBeVisible();
+  await form.getByLabel('Adresse e-mail de connexion', { exact: true }).fill('first-manager-new@test.example');
+  await form.getByRole('button', { name: 'Créer le gérant', exact: true }).click();
+  await expect(form).not.toBeVisible();
+  await expect(page.getByLabel('Compte à consulter', { exact: true })).toHaveValue(created.id);
+  await expect(page.getByRole('button', { name: 'Confier des casiers', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Créer un gérant', exact: true })).toHaveCount(0);
+  expect(attempts).toBe(2);
+  await page.reload();
+  await page.getByRole('button', { name: 'Ouvrir le menu', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
+  await expect(page.getByLabel('Compte à consulter', { exact: true })).toHaveValue(created.id);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('a manager cannot open account creation from their account page', async ({ page, context }) => {
+  const server = backend(true); await server.attach(context, manager);
+  await page.goto('/'); await signIn(page, manager);
+  await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Créer un gérant', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Enregistrer un dépôt', exact: true })).toBeEnabled();
+});
 
 test('works after closing and reopening offline, then synchronizes a dependent repayment and deposit', async ({ page, context }) => {
   const server = backend(); await server.attach(context);

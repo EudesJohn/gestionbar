@@ -77,8 +77,8 @@ export function createDemoData(): Data {
   return modern;
 }
 export function upgradeDemoData(source:Data):Data {
-  if(source.featureVersion===4)return source;
-  const data=structuredClone(source);data.featureVersion=4;data.settings.paymentDelayDays??=5;
+  if(source.featureVersion===4)return {...source,dailyProductReportVersion:1};
+  const data=structuredClone(source);data.featureVersion=4;data.dailyProductReportVersion=1;data.settings.paymentDelayDays??=5;
   data.stockReceipts??=[];data.inventories??=[];data.inventoryBaselines??=[];data.punishments??=[];data.absences??=[];data.payPeriods??=[];data.salaryPayments??=[];data.payCorrections??=[];data.payAdjustments??=[];data.payslips??=[];
   for(const p of data.products){const packed=/beaufort|heineken|desperado|savana|budweiser|légende|blond/i.test(p.name);const factor=p.stockUnit==='case'?(p.pack>1?p.pack:packed?24:1):1;
     p.family=packed?'sobebra':'other';p.casePrice=packed?(p.stockUnit==='case'?p.price:p.price*(p.pack>1?p.pack:24)):undefined;

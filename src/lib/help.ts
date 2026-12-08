@@ -20,6 +20,9 @@ export function sectionForTitle(title: string, fallback = 'start'): string {
 type Rule = [RegExp, string, string?];
 const actionRules: Rule[] = [
   [/nouvelle fiche/, 'Ouvre la saisie d’une fiche pour la date choisie. Sélectionnez une serveuse sans fiche validée, ajoutez ses ventes puis les montants remis et justifiés.', 'daily'],
+  [/completer les boissons vendues/, 'Ajoute sur la même fiche les quantités de boissons vendues après une saisie globale. Le total doit égaler le montant déjà enregistré et le complément doit précéder la clôture ou le prochain inventaire concerné.', 'daily'],
+  [/montant total/, 'Saisie rapide : indiquez la valeur totale des boissons prises. Vous pourrez ajouter leur détail par produit sur cette fiche avant la clôture ou un inventaire.', 'daily'],
+  [/detail par boisson/, 'Saisissez les quantités reçues et vendues pour chaque boisson. Le stock physique par produit est mis à jour lors de la validation.', 'daily'],
   [/valider la fiche/, 'Enregistre la fiche et applique ses effets sur le stock, les encaissements et les dettes. Relisez la date, la serveuse et le manquant avant de confirmer.', 'daily'],
   [/consulter la fiche|voir la fiche/, 'Ouvre le détail de cette fiche : ventes, quantités, argent remis, crédits et manquant. Les éventuelles corrections restent visibles.', 'daily'],
   [/corriger par annulation|confirmer l ecriture inverse|annuler.*(fiche|marchandise|depot)|corriger une/, 'Conserve l’original et ajoute une écriture inverse avec votre motif. Vérifiez les opérations dépendantes, puis saisissez la bonne opération.', undefined],
@@ -52,7 +55,7 @@ const actionRules: Rule[] = [
   [/whatsapp|partager/, 'Prépare un partage. Choisissez vous-même le destinataire et vérifiez le contenu avant envoi. Selon le téléphone, partagez le fichier PDF ou joignez le téléchargement.', 'documents'],
   [/rapport pdf|^excel$|^exporter$/, 'Télécharge le rapport financier de la date ou de la période affichée. Le panneau produits possède ses propres filtres et boutons d’export.', 'reports'],
   [/cloturer la journee|preparer la cloture|cloture de la journee|journee cloturee/, 'Rapproche les fiches du jour. Vérifiez les montants et un écart non expliqué nul avant de clôturer : la clôture verrouille les saisies ordinaires.', 'closure'],
-  [/creer (un|le) compte/, 'L’administrateur crée un accès personnel avec une adresse e-mail, un mot de passe d’au moins 15 caractères et un rôle. Cette action nécessite Internet.', 'settings'],
+  [/creer (un|le) (compte|gerant)/, 'L’administrateur crée un accès personnel avec une adresse e-mail, un mot de passe d’au moins 15 caractères et un rôle. Cette action nécessite Internet.', 'settings'],
   [/confirmer les droits/, 'Applique le rôle choisi à cette personne. Administrateur donne accès aux paramètres et à la paie ; Sans accès suspend les opérations après contrôle de son accès.', 'settings'],
   [/enregistrer les parametres/, 'Enregistre le nom du bar, les plafonds, seuils, délais et règles affichés. Relisez les valeurs ; les périodes de salaire déjà ouvertes gardent leurs références.', 'settings'],
   [/enregistrer mon nom/, 'Met à jour votre nom affiché dans l’en-tête et la liste des comptes. Cette action nécessite une connexion Internet.', 'settings'],
@@ -84,6 +87,37 @@ export function actionHelp(label: string, section = 'start'): HelpContent {
   const destination = guide.find(item => normalize(item.title) === text || normalize(item.title).startsWith(text) && text.length > 5);
   const rule = actionRules.find(([pattern]) => pattern.test(text));
   return { title: label || 'Cette action', body: rule?.[1] || (destination ? `Ouvre cet espace. ${destination.summary}` : `Ouvre ou sélectionne « ${label} ». ${chapter.summary} Vérifiez les informations du dossier avant toute validation.`), section: rule?.[2] || destination?.id || section };
+}
+
+const errorRules: [RegExp, string, string][] = [
+  [/stock insuffisant/, 'La quantité demandée est supérieure au stock disponible indiqué dans le message. Réduisez la quantité vendue, vérifiez le produit ou enregistrez un approvisionnement avant de réessayer.', 'stock'],
+  [/detail totalise|détail totalise|total.*fiche indique|montant.*fiche indique/, 'Les quantités choisies ne donnent pas le montant global enregistré sur la fiche. Ajustez les quantités, le nombre de casiers vendus ou vérifiez le prix du produit ; la somme doit être identique.', 'daily'],
+  [/quantites saisies representent|quantités saisies représentent|rapport doit inclure toutes les boissons|total vendu pour .* inferieur/, 'Les quantités du rapport ne correspondent pas aux fiches détaillées ou au montant total de la journée. Vérifiez les quantités déjà saisies par serveuse, puis ajoutez les boissons des fiches globales jusqu’à retrouver le montant total des fiches.', 'daily'],
+  [/verifiez les bouteilles et les casiers|vérifiez les bouteilles et les casiers/, 'Le nombre de casiers dépasse le nombre de bouteilles saisi, ou ce produit ne se vend pas en casier. Corrigez les deux quantités affichées.', 'daily'],
+  [/inventaire.*deja compte|inventaire.*déjà compté|comptage.*deja|comptage.*déjà/, 'Un comptage physique a déjà fixé le stock de ce produit après la fiche. Le diminuer maintenant compterait la vente deux fois. Vérifiez le mouvement d’inventaire ou demandez à l’administrateur une régularisation du stock.', 'stock'],
+  [/journee.*cloturee|journée.*clôturée/, 'La clôture verrouille les opérations de cette journée. Le détail des boissons et les fiches doivent être vérifiés avant la clôture. Contactez l’administrateur pour connaître la procédure de régularisation.', 'closure'],
+  [/depasse.*marchandise|dépasse.*marchandise|confiez d abord|confiez d’abord/, 'Le compte du gérant sélectionné ne dispose pas d’assez de marchandise pour cette fiche. Vérifiez le gérant et le solde, puis enregistrez une remise avant de réessayer.', 'manager'],
+  [/total declare depasse|total déclaré dépasse|ecart.*superieur|écart.*supérieur/, 'Les montants saisis dépassent la valeur des boissons vendues. Vérifiez le cash, le Mobile Money, les dépenses et le crédit client.', 'daily'],
+  [/plafond de dette|plafond des avances/, 'Le montant ferait dépasser le plafond autorisé pour cette serveuse. Vérifiez son solde dans « Dettes & manquants » ou contactez l’administrateur.', 'debts'],
+  [/credit.*desactive|crédit.*désactivé|ventes a credit/, 'Les ventes à crédit sont désactivées dans les paramètres. Retirez le crédit de cette fiche ou demandez à l’administrateur de vérifier le réglage.', 'daily'],
+  [/fiche existe deja|fiche.*déjà.*serveuse|a deja une fiche|a déjà une fiche/, 'Une fiche validée existe déjà pour cette serveuse à cette date. Consultez « Fiche du jour » et ouvrez la fiche existante.', 'daily'],
+  [/serveuse.*non active|serveuse.*introuvable/, 'Cette serveuse n’est pas éligible à la date choisie. Vérifiez la date et le dossier de la serveuse.', 'team'],
+  [/date invalide|date ne peut pas etre dans le futur|date ne peut pas être dans le futur/, 'La date doit être valide et ne peut pas être postérieure à aujourd’hui. Corrigez la date de la fiche.', 'daily'],
+  [/compte gerant|compte gérant|selectionnez le gerant|sélectionnez le gérant/, 'Aucun compte gérant valide n’est associé à la fiche. Sélectionnez un compte gérant actif ou demandez à l’administrateur de le créer.', 'manager'],
+  [/session.*expiree|session.*expirée|reconnectez-vous/, 'La session de connexion a expiré. Reconnectez-vous, puis renvoyez l’opération depuis « Vérifier » si elle est en attente.', 'start'],
+  [/connexion internet|connectez-vous a internet|connectez-vous à internet/, 'Cette opération nécessite une connexion Internet. Rétablissez la connexion puis réessayez.', 'offline'],
+  [/role ne permet pas|action reservee|action réservée/, 'Votre rôle ne permet pas cette action. Demandez à l’administrateur de vérifier vos droits.', 'settings'],
+  [/detail.*deja enregistre|détail.*déjà enregistré/, 'Les boissons de cette fiche ont déjà été détaillées. Ouvrez la fiche pour consulter les quantités enregistrées.', 'daily'],
+];
+
+export function errorHelp(message: string): HelpContent {
+  const text = normalize(message);
+  const match = errorRules.find(([pattern]) => pattern.test(text));
+  return {
+    title: 'Cause du message et correction',
+    body: `${match?.[1] || 'Cause signalée par la validation : ' + message + ' Vérifiez les données citées. Si le message indique une panne technique ou de configuration, réessayez avec une connexion stable ou contactez l’administrateur.'}${match ? ` Message exact : ${message}` : ''}`,
+    section: match?.[2] || 'daily',
+  };
 }
 
 const fieldRules: Rule[] = [

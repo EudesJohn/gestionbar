@@ -1,4 +1,4 @@
-import type { Command, Data, Debt, Employee, Profile, Sheet } from '../types';
+import type { Command, Data, Debt, DailyProductTotal, Employee, ProductSalesEntry, Profile, Sheet } from '../types';
 import { today, uid as newId } from './format';
 import { custodyValue, lineAmount,recoverableDebt } from './business';
 import { applyFeatureCommand, regularizeRepayment,recoverPayrollDebt } from './feature-domain';
@@ -21,6 +21,45 @@ export function managerBalance(data: Data, managerId: string) {
 }
 export function summary(sheets: Sheet[]) {
   return sheets.reduce((a, s) => ({ sales: a.sales + salesValue(s), cash: a.cash + s.cash, momo: a.momo + s.momo, shortage: a.shortage + s.shortage, expense: a.expense + s.expense, credit: a.credit + s.credit, deposit: a.deposit + s.deposit }), { sales: 0, cash: 0, momo: 0, shortage: 0, expense: 0, credit: 0, deposit: 0 });
+}
+export const productSalesAmount = (line: Pick<ProductSalesEntry, 'sold' | 'price' | 'amount'>) => line.amount ?? line.sold * line.price;
+export const productCostAmount = (line: Pick<ProductSalesEntry, 'sold' | 'cost' | 'costAmount'>) => line.costAmount ?? line.sold * line.cost;
+export function prepareDailyProductTotals(data: Data, sheets: Sheet[], counts: { productId: string; sold: number; casesSold: number }[]) {
+  const details = new Map<string, { sold: number; casesSold: number; amount: number; costAmount: number }>();
+  for (const sheet of sheets) for (const line of sheet.lines) {
+    const saved = details.get(line.productId) || { sold: 0, casesSold: 0, amount: 0, costAmount: 0 };
+    saved.sold += line.sold; saved.casesSold += line.casesSold || 0;
+    saved.amount += lineAmount(line); saved.costAmount += line.sold * line.cost;
+    details.set(line.productId, saved);
+  }
+  const rows: DailyProductTotal[] = [];
+  let error = '';
+  for (const count of counts) {
+    const product = data.products.find(item => item.id === count.productId);
+    if (!product) { error = 'Un produit sélectionné n’existe plus dans le catalogue.'; break; }
+    const previous = details.get(product.id) || { sold: 0, casesSold: 0, amount: 0, costAmount: 0 };
+    if (!Number.isSafeInteger(count.sold) || count.sold < previous.sold || !Number.isSafeInteger(count.casesSold) || count.casesSold < previous.casesSold) {
+      error = `Le total vendu pour ${product.name} ne peut pas être inférieur aux quantités déjà détaillées sur les fiches.`; break;
+    }
+    const extraSold = count.sold - previous.sold;
+    const extraCases = count.casesSold - previous.casesSold;
+    if (extraCases * product.pack > extraSold || (product.family === 'other' && extraCases > 0)) {
+      error = `Vérifiez le nombre de casiers et de bouteilles vendus pour ${product.name}.`; break;
+    }
+    if (!count.sold) continue;
+    const extraAmount = extraCases * (product.casePrice || 0) + (extraSold - extraCases * product.pack) * product.price;
+    rows.push({ productId: product.id, name: product.name, sold: count.sold, casesSold: count.casesSold, price: product.price, cost: product.cost, casePrice: product.casePrice, amount: previous.amount + extraAmount, costAmount: previous.costAmount + extraSold * product.cost });
+  }
+  const expected = sheets.reduce((sum, sheet) => sum + salesValue(sheet), 0);
+  const actual = rows.reduce((sum, row) => sum + row.amount, 0);
+  if (!error && actual !== expected) error = `Les quantités saisies représentent ${actual} FCFA, alors que les fiches de la journée totalisent ${expected} FCFA. Ajustez les quantités de boissons ou de casiers.`;
+  return { rows, expected, actual, error };
+}
+export function declaredProductSales(data: Data, from?: string, to?: string): ProductSalesEntry[] {
+  const reports = (data.closures || []).filter(closure => closure.productTotals?.length && (!from || closure.date >= from) && (!to || closure.date <= to));
+  const reportedDates = new Set(reports.map(closure => closure.date));
+  const detailed = activeSheets(data).filter(sheet => !reportedDates.has(sheet.date) && (!from || sheet.date >= from) && (!to || sheet.date <= to)).flatMap(sheet => sheet.lines.map(line => ({ productId: line.productId, date: sheet.date, sold: line.sold, casesSold: line.casesSold || 0, price: line.price, cost: line.cost, casePrice: line.casePrice, amount: lineAmount(line), costAmount: line.sold * line.cost })));
+  return [...detailed, ...reports.flatMap(closure => (closure.productTotals || []).map(row => ({ ...row, date: closure.date })))];
 }
 export function payrollPreview(data: Data, employee: Employee, month: string, bonus = 0) {
   const debts = data.debts.filter(d => d.employeeId === employee.id && d.date.slice(0, 7) <= month && d.balance > 0).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -192,10 +231,18 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       const c = command.payload; dateValid(c.date); ensure(!data.closures.some(x => x.date === c.date), 'Journée déjà clôturée.');
       const sheets = activeSheets(data, c.date); ensure(sheets.length > 0, 'Aucune fiche à clôturer.');
       ensure(sheets.every(s => shortageValue(s) === s.shortage), 'Un écart reste à expliquer.');
+      let productTotals: DailyProductTotal[] | undefined;
+      if (data.dailyProductReportVersion === 1 && c.productTotals) {
+        ensure(new Set(c.productTotals.map(line => line.productId)).size === c.productTotals.length, 'Un produit apparaît plusieurs fois dans le rapport journalier.');
+        for (const line of c.productTotals) { integer(line.sold, 'Quantité totale vendue', 100000); integer(line.casesSold, 'Casiers vendus', 100000); }
+        const report = prepareDailyProductTotals(data, sheets, c.productTotals);
+        ensure(!report.error, report.error);
+        productTotals = report.rows;
+      }
       const weekday = new Date(`${c.date}T12:00:00Z`).getUTCDay();
       const missing = data.employees.filter(e => e.hiredOn <= c.date && (!e.departedOn || e.departedOn > c.date) && e.restDay !== weekday && !sheets.some(s => s.employeeId === e.id));
       ensure(missing.length === 0 || c.note.trim().length >= 5, 'Expliquez les absences dans le rappel avant de clôturer.');
-      data.closures.push({ id: uid(), date: c.date, closedAt: now, note: c.note }); detail = c.date; break;
+      data.closures.push({ id: uid(), date: c.date, closedAt: now, note: c.note, productTotals }); detail = c.date; break;
     }
     case 'settings.update': {
       const s = command.payload; ensure(s.barName.trim() && s.location.trim(), 'Nom du bar et localisation obligatoires.');

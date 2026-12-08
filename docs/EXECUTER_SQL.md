@@ -1,7 +1,7 @@
 # Exécuter la livraison SQL complète
 
 Le fichier prêt à copier est [supabase/livraison_complete.sql](../supabase/livraison_complete.sql).
-Il contient intégralement les migrations 006 à 013, dans l’ordre, avec détection
+Il contient intégralement les migrations 006 à 015, dans l’ordre, avec détection
 des étapes déjà installées et une transaction commune. Les sources de référence
 restent les fichiers de `supabase/migrations/`.
 
@@ -25,7 +25,7 @@ révocations et contrôles serveur du projet sont conservés.
    rôle `postgres`.
 3. Ouvrir `supabase/livraison_complete.sql`, copier **tout le fichier**, puis
    l’exécuter en une seule requête. Il ne contient aucune variable à remplacer.
-4. Le résultat final doit indiquer `Livraison SQL 006 a 013 terminee`, avec tous
+4. Le résultat final doit indiquer `Livraison SQL 006 a 015 terminee`, avec tous
    les contrôles à `true`.
 5. Vérifier les familles, conditionnements et prix hérités dans le catalogue,
    puis enregistrer le comptage initial réel, réserve et comptoir compris.
@@ -47,6 +47,28 @@ l’appareil qui l’a saisie. Après installation du correctif, ouvrir **Vérif
 puis utiliser **Réessayer cette opération** pour renvoyer la même demande avec
 son identifiant d’origine. Les opérations suivantes attendent sa confirmation.
 Ne pas supprimer les données locales pour résoudre ce refus.
+
+## Base déjà à jour jusqu’à 013 : saisie rapide et détail des boissons
+
+Exécuter
+[202612090014_daily_product_totals.sql](../supabase/migrations/202612090014_daily_product_totals.sql)
+dans **SQL Editor**, avec le rôle `postgres`. La migration ajoute la commande qui
+enregistre les quantités totales vendues par boisson lors de la clôture, toutes
+serveuses confondues. Les quantités déjà détaillées dans les fiches sont préremplies
+et incluses dans le total. Les anciennes fiches et les écritures du compte gérant
+restent conservées.
+
+Exécuter ensuite le correctif 015 ci-dessous.
+
+## Base déjà à jour jusqu’à 014 : correctif de clôture
+
+Exécuter uniquement
+[202612090015_daily_product_totals_fix.sql](../supabase/migrations/202612090015_daily_product_totals_fix.sql)
+dans **SQL Editor**, avec le rôle `postgres`. Ce correctif supprime l’erreur
+`column reference "item" is ambiguous` dans la validation des quantités et
+réserve les coûts d’achat du rapport aux administrateurs. Il est réexécutable,
+ne supprime aucune donnée et ne modifie ni les fiches, ni les dettes, ni le
+compte gérant. La migration 014 déjà exécutée n’a pas à être relancée.
 
 Une erreur de prérequis ou un état partiellement installé annule la transaction
 commune. Le script ne supprime aucune table et ne remet pas la base à zéro.

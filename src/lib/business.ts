@@ -9,7 +9,7 @@ export function bottles(cases: number, loose: number, pack = 24) {
 }
 export const quantityLabel = (p: Product, quantity = p.stock) => familyOf(p) === 'sobebra'
   ? `${Math.floor(quantity / p.pack)} casiers ${quantity % p.pack} bouteilles` : `${quantity} unités`;
-export const lineAmount = (l: SaleLine) => l.amount ?? l.sold * l.price;
+export const lineAmount = (l: Pick<SaleLine, 'amount' | 'sold' | 'price'>) => l.amount ?? l.sold * l.price;
 export const stockValue = (p: Product, quantity = p.stock) => quantity * p.price;
 export const custodyValue = (p: Product, quantity: number) => familyOf(p) === 'sobebra'
   ? Math.floor(quantity / p.pack) * (p.casePrice || p.price * p.pack) + (quantity % p.pack) * p.price : quantity * p.price;
