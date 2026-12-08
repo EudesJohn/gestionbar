@@ -31,11 +31,11 @@ Terminer les modifications commencées, conserver le travail existant, rédiger 
 
 ## Fichier SQL unique
 
-**À fournir / exécuter : `supabase/livraison_complete.sql`.** Il regroupe toutes les modifications 006 à 018 dans une transaction, reconnaît les étapes déjà installées et refuse un état partiel. Les migrations sources restent dans `supabase/migrations/`.
+**Fichier unique de référence : `supabase/livraison_complete.sql`. Installation confirmée sur Supabase distant.** Il regroupe toutes les modifications 006 à 018 dans une transaction, reconnaît les étapes déjà installées et refuse un état partiel. Les migrations sources restent dans `supabase/migrations/`.
 
 La base existante doit déjà avoir les migrations 001 à 005. La livraison ne crée aucun compte ni jeu d’exemple. Elle préserve les anciennes demandes déjà en attente et leurs identifiants.
 
-Le schéma Supabase distant **n’a pas été modifié par cette session** : le fichier est livré pour SQL Editor. L’application refuse explicitement les nouvelles opérations qui nécessitent une version SQL absente. Voir `docs/EXECUTER_SQL.md` pour l’unique procédure.
+Après la publication, l’utilisateur a confirmé avoir déjà exécuté le SQL. Le contrôle distant du **8 décembre 2026 à 19:24 UTC** confirme les colonnes `price_quantity`, `collection_status` et `collection_sheet_id`, ainsi que les versions attendues : sécurité 1, calcul 3, fonctionnalités 4, rapport quotidien 1, prix par lot 1, gérant connecté 1 et point de journée 1. Le calcul SQL donne exactement 1 000 FCFA pour 3 bouteilles et 2 000 FCFA pour 6. **L’agent n’a pas réexécuté le SQL ni créé de données métier pour ce contrôle.** Voir `docs/EXECUTER_SQL.md` pour une installation sur une autre base.
 
 ## Vérifications et corrections
 
@@ -48,6 +48,8 @@ Le schéma Supabase distant **n’a pas été modifié par cette session** : le 
 - `npm run build:sql` et `npm run build:manual` ont été exécutés. Le manuel HTML/PDF contient les 15 chapitres actualisés.
 - Validation finale réussie : `npm test` — **151 tests / 15 fichiers** ; `npm run test:e2e -- --workers=2` — **22 parcours réussis** ; `npm run test:offline` — **12 parcours réussis** ; `npm run build` — compilation TypeScript, Vite et PWA réussie.
 - Le contenu de `supabase/livraison_complete.sql` est strictement identique au générateur. `git diff --check` ne signale aucune erreur de format.
+- Vérification connectée après installation du SQL : **9 contrôles réussis en production**, avec une connexion réelle et lecture des données Supabase. Formulaire de prise sans choix du gérant ni encaissement, point de journée visible et ouvrable, filtres gérant et serveuse utilisables, rapports adaptés au téléphone.
+- Aux trois périodes (jour, semaine, mois), les exports Excel ont été lus et leurs totaux par serveuse et gérant comparés aux données Supabase ; les PDF financiers et produits ont été téléchargés et reconnus valides. **0 erreur JavaScript, 0 commande métier envoyée et données identiques avant/après le contrôle.**
 
 ## Publication et reprise technique
 
@@ -55,8 +57,9 @@ Le schéma Supabase distant **n’a pas été modifié par cette session** : le 
 - Projet Vercel : **gestionbar**. Site : `https://gestionbar-amber.vercel.app`.
 - Code de cette livraison commité et poussé sur `main` : **`727929677cf0b85d2b845e1cdaf9b2eb6184603f`**, message `Complete daily takes, reconciliation and detailed period reports`.
 - Déploiement de ce code : **`dpl_HRwESem7DG4SLs5DMetL4Uv36ueL`**, état **READY**, alias `gestionbar-amber.vercel.app`. Le commit du déploiement et la cible de production Vercel ont été contrôlés.
+- Publication documentaire suivante vérifiée avant le contrôle connecté : commit **`f21d0bc59e933ba923201e27f63db552cc229bfc`**, déploiement **`dpl_FwvrMeSocjn8EHaCwQ8grLCrx7oL`**, état **READY**. Le code applicatif est identique à la livraison ci-dessus.
 - Vérification réelle de production réussie : application, manifeste, service worker, manuel HTML et PDF accessibles ; PDF reconnu `%PDF` ; endpoint keep-alive protégé sans authentification (`401`). Le bundle publié contient `sheet.issue`, `day.products`, les rapports gérants et les références de points regroupés.
-- Navigateur en production : connexion affichée sur ordinateur et téléphone, largeur adaptée, **0 erreur JavaScript**. Aucun compte ni donnée métier n’a été créé pour ce contrôle. Les transactions SQL ont été vérifiées localement et ne sont pas annoncées comme exécutées en production.
+- Navigateur en production : connexion réelle, formulaires et exports vérifiés sur les données existantes, largeur adaptée au téléphone, **0 erreur JavaScript**. Aucun compte ni donnée métier n’a été créé pour ce contrôle. Les enregistrements de nouvelles transactions restent couverts par les tests locaux ; ils n’ont pas été rejoués sur la comptabilité réelle.
 - L’accès Vercel local a été renouvelé avec le client existant après expiration ; aucun secret n’a été imprimé ni ajouté au dépôt.
 - Le fetch Git normal a échoué sur un ancien proxy local. La commande suivante a réussi : `git -c http.proxy= -c http.sslBackend=schannel fetch origin main`. Aucune nouvelle modification distante n’était présente.
 - Contrôle des fichiers suivis et du bundle navigateur : **186 fichiers vérifiés, aucun secret ni fichier privé détecté**. Les scripts et preuves d’exploitation restent dans `.local/`, exclu de Git.
@@ -72,8 +75,8 @@ Le schéma Supabase distant **n’a pas été modifié par cette session** : le 
 
 ## Reprise dans une nouvelle session
 
-Le développement et la publication de cette livraison sont terminés. **L’action restante côté propriétaire est l’exécution de `supabase/livraison_complete.sql` dans Supabase SQL Editor**, puis une reconnexion. Aucun besoin de copier les migrations séparément.
+Le développement, la publication et le contrôle de l’installation Supabase sont terminés. **Le SQL a déjà été installé : aucune exécution supplémentaire n’est attendue pour cette livraison.** Le site et les versions de la base sont alignés.
 
-Après installation du SQL, un contrôle métier sur les vrais comptes pourra vérifier deux prises pour la même serveuse, leur total au point, les encaissements, le manquant créé et les exports aux trois périodes. Ne pas annoncer ce contrôle distant comme réalisé : la session a vérifié ces parcours localement et publié le code, sans modifier le schéma distant.
+Les contrôles de consultation et d’export ont été réalisés sur les vrais comptes. La création de prises, la validation des encaissements et la dette issue du manquant ont été testées localement ; ne pas les annoncer comme des écritures effectuées en production. Une nouvelle session peut poursuivre à partir des demandes de l’utilisateur sans réinstaller le SQL ni recommencer les travaux terminés.
 
-Pour retrouver les preuves locales de publication : `.local/point-reports-release.json` et `.local/point-reports-verification.json`. Les clients existants `.local/publish-point-reports.mjs` et `.local/verify-point-reports-release.mjs` vérifient le commit exact et l’alias de production. Ces fichiers privés ne sont pas nécessaires au fonctionnement du site et ne doivent pas être ajoutés au dépôt public.
+Pour retrouver les preuves locales : `.local/point-reports-release.json`, `.local/point-reports-verification.json`, `.local/point-reports-supabase-verification.json` et `.local/point-reports-connected-verification.json`. Les clients existants `.local/publish-point-reports.mjs` et `.local/verify-point-reports-release.mjs` vérifient le commit exact et l’alias de production ; les scripts `verify-point-reports-supabase.mjs` et `verify-point-reports-connected.mjs` contrôlent la base et les écrans sans commande métier. Ces fichiers privés ne sont pas nécessaires au fonctionnement du site et ne doivent pas être ajoutés au dépôt public.
