@@ -53,10 +53,14 @@ Le schéma Supabase distant **n’a pas été modifié par cette session** : le 
 
 - Dépôt : `https://github.com/EudesJohn/gestionbar`, branche de production **main**.
 - Projet Vercel : **gestionbar**. Site : `https://gestionbar-amber.vercel.app`.
-- Dernière production vérifiée avant publication : commit `a4fb3d2c65f150de0416e0942b00a9106c8d9cf8`, déploiement `READY`.
+- Code de cette livraison commité et poussé sur `main` : **`727929677cf0b85d2b845e1cdaf9b2eb6184603f`**, message `Complete daily takes, reconciliation and detailed period reports`.
+- Déploiement de ce code : **`dpl_HRwESem7DG4SLs5DMetL4Uv36ueL`**, état **READY**, alias `gestionbar-amber.vercel.app`. Le commit du déploiement et la cible de production Vercel ont été contrôlés.
+- Vérification réelle de production réussie : application, manifeste, service worker, manuel HTML et PDF accessibles ; PDF reconnu `%PDF` ; endpoint keep-alive protégé sans authentification (`401`). Le bundle publié contient `sheet.issue`, `day.products`, les rapports gérants et les références de points regroupés.
+- Navigateur en production : connexion affichée sur ordinateur et téléphone, largeur adaptée, **0 erreur JavaScript**. Aucun compte ni donnée métier n’a été créé pour ce contrôle. Les transactions SQL ont été vérifiées localement et ne sont pas annoncées comme exécutées en production.
 - L’accès Vercel local a été renouvelé avec le client existant après expiration ; aucun secret n’a été imprimé ni ajouté au dépôt.
 - Le fetch Git normal a échoué sur un ancien proxy local. La commande suivante a réussi : `git -c http.proxy= -c http.sslBackend=schannel fetch origin main`. Aucune nouvelle modification distante n’était présente.
-- Aucun commit/push de cette livraison à l’heure de cette rédaction ; publication à faire après les résultats finaux. **Actualiser cette section après publication.**
+- Contrôle des fichiers suivis et du bundle navigateur : **186 fichiers vérifiés, aucun secret ni fichier privé détecté**. Les scripts et preuves d’exploitation restent dans `.local/`, exclu de Git.
+- Ce rapport a été actualisé après la vérification de publication ; les éventuels commits documentaires ultérieurs conservent le même code applicatif.
 
 ## Fichiers essentiels
 
@@ -66,9 +70,10 @@ Le schéma Supabase distant **n’a pas été modifié par cette session** : le 
 - SQL : migrations `202612100016_product_lot_prices.sql`, `202612100017_connected_sheet_manager.sql`, `202612100018_daily_collection_and_repeat_issues.sql`, générateur `scripts/build-sql-release.mjs`.
 - Vérification : `tests/reports.test.ts`, `features.test.ts`, `business.test.ts`, `sql-release.test.ts`, `tests/e2e/reports.spec.ts`, `comptoir.spec.ts`, `lot-prices.spec.ts`, `tests/offline/offline.spec.ts`.
 
-## Travail restant à cet instant
+## Reprise dans une nouvelle session
 
-1. Vérifier les fichiers à publier et l’absence de secrets, créer le commit, puis pousser `main` sur GitHub.
-2. Déployer le commit exact via l’intégration GitHub/Vercel et suivre la fin de construction ; vérifier l’alias de production, l’accès HTTP, la page de connexion et les documents.
-3. Actualiser la section Publication avec les références réelles, puis pousser la mise à jour documentaire.
-4. Remettre le lien du site, du commit, du rapport et **du seul fichier SQL**. Préciser que le SQL doit être exécuté dans Supabase pour activer la nouvelle saisie distante.
+Le développement et la publication de cette livraison sont terminés. **L’action restante côté propriétaire est l’exécution de `supabase/livraison_complete.sql` dans Supabase SQL Editor**, puis une reconnexion. Aucun besoin de copier les migrations séparément.
+
+Après installation du SQL, un contrôle métier sur les vrais comptes pourra vérifier deux prises pour la même serveuse, leur total au point, les encaissements, le manquant créé et les exports aux trois périodes. Ne pas annoncer ce contrôle distant comme réalisé : la session a vérifié ces parcours localement et publié le code, sans modifier le schéma distant.
+
+Pour retrouver les preuves locales de publication : `.local/point-reports-release.json` et `.local/point-reports-verification.json`. Les clients existants `.local/publish-point-reports.mjs` et `.local/verify-point-reports-release.mjs` vérifient le commit exact et l’alias de production. Ces fichiers privés ne sont pas nécessaires au fonctionnement du site et ne doivent pas être ajoutés au dépôt public.
