@@ -2,13 +2,13 @@ import guide from '../content/user-guide.json';
 
 export const guideSections = guide;
 export type GuideSectionId = typeof guide[number]['id'];
-export interface HelpContent { title: string; body: string; section: string; example?: string }
+export interface HelpContent { title: string; body: string; section: string; example?: string; details?: { label: string; value: string }[] }
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’']/g, ' ').replace(/\s+/g, ' ').trim();
 
 export function sectionForTitle(title: string, fallback = 'start'): string {
   const text = normalize(title);
   const matches: [RegExp, string][] = [
-    [/cloture/, 'closure'], [/punition|sanction/, 'punishments'], [/salaire|paie|periode|absence|versement/, 'payroll'],
+    [/cloture|point de la journee/, 'closure'], [/punition|sanction/, 'punishments'], [/salaire|paie|periode|absence|versement/, 'payroll'],
     [/remboursement|dette|avance/, 'debts'], [/gerant|depot|confier|comptoir en valeur/, 'manager'],
     [/approvisionnement|inventaire|stock|livraison/, 'stock'], [/produit|catalogue/, 'products'], [/fiche.*journaliere|fiche de|fiche du jour/, 'daily'],
     [/serveuse|equipe|personnel|contrat/, 'team'], [/rapport|performance/, 'reports'], [/parametre|droits|creer un compte|administrateur/, 'settings'],
@@ -19,7 +19,9 @@ export function sectionForTitle(title: string, fallback = 'start'): string {
 
 type Rule = [RegExp, string, string?];
 const actionRules: Rule[] = [
-  [/nouvelle fiche/, 'Ouvre la saisie d’une fiche pour la date choisie. Sélectionnez une serveuse sans fiche validée, ajoutez ses ventes puis les montants remis et justifiés.', 'daily'],
+  [/nouvelle fiche|enregistrer une prise|enregistrer les produits pris/, 'Enregistre la serveuse et la valeur des produits pris à la date choisie. Le gérant est la personne connectée. Plusieurs prises sont possibles ; l’argent rapporté, les dépenses, les crédits et les dettes seront renseignés au point de la journée.', 'daily'],
+  [/point de la journee/, 'Additionne toutes les prises par serveuse et gérant. Saisissez le cash, le Mobile Money, les dépenses justifiées et les crédits clients ; le manquant est calculé automatiquement. La dernière validation des gérants clôture la journée.', 'closure'],
+  [/enregistrer le rapport produits/, 'Complète une seule fois les quantités vendues d’une journée dont le point financier est déjà enregistré. Le total produits doit égaler les montants des fiches. Les encaissements restent conservés.', 'closure'],
   [/completer les boissons vendues/, 'Ajoute sur la même fiche les quantités de boissons vendues après une saisie globale. Le total doit égaler le montant déjà enregistré et le complément doit précéder la clôture ou le prochain inventaire concerné.', 'daily'],
   [/montant total/, 'Saisie rapide : indiquez la valeur totale des boissons prises. Vous pourrez ajouter leur détail par produit sur cette fiche avant la clôture ou un inventaire.', 'daily'],
   [/detail par boisson/, 'Saisissez les quantités reçues et vendues pour chaque boisson. Le stock physique par produit est mis à jour lors de la validation.', 'daily'],
@@ -77,7 +79,7 @@ const actionRules: Rule[] = [
   [/retirer.*produit|retirer la derniere ligne|^retirer$/, 'Enlève cette ligne de la saisie en cours. Vérifiez les totaux recalculés avant d’enregistrer ; une opération déjà validée nécessite une correction motivée.', undefined],
   [/^annuler$/, 'Ferme la saisie sans l’enregistrer. Dans le tableau des punitions, ouvre la demande d’annulation motivée réservée à l’administrateur.', undefined],
   [/^fermer$|fermer la notification|plus tard/, 'Ferme cette fenêtre ou ce message. Les champs non enregistrés devront être ressaisis si vous rouvrez le formulaire.', undefined],
-  [/journalier|derniers jours|ce mois|semaine|^mois$|^jour$/, 'Change la période des chiffres de ce panneau. Vérifiez aussi la date de fin ; les filtres du panneau produits sont indépendants du rapport financier.', 'reports'],
+  [/journalier|hebdomadaire|mensuel|derniers jours|ce mois|semaine|^mois$|^jour$/, 'Change la période des chiffres de ce panneau. Les rapports utilisent le jour, la semaine du lundi au dimanche ou le mois de la date choisie, jusqu’à aujourd’hui pour une période en cours.', 'reports'],
   [/fiches validees|tout l historique|en service|anciens contrats|tout le personnel|^en cours$|^soldees$|^toutes$|^tous$|^stock$|^inventaires$|^livraisons$|^mouvements$|^etat du stock$|^etablissement$|^comptes & roles$|^mon compte$|^journal d activite$/, 'Affiche cet onglet ou filtre la liste sans modifier les données. Combinez-le avec la recherche et les autres filtres pour retrouver un dossier.', undefined],
 ];
 
@@ -89,38 +91,65 @@ export function actionHelp(label: string, section = 'start'): HelpContent {
   return { title: label || 'Cette action', body: rule?.[1] || (destination ? `Ouvre cet espace. ${destination.summary}` : `Ouvre ou sélectionne « ${label} ». ${chapter.summary} Vérifiez les informations du dossier avant toute validation.`), section: rule?.[2] || destination?.id || section };
 }
 
-const errorRules: [RegExp, string, string][] = [
+const errorRules: [RegExp, string, string, string?][] = [
+  [/mise a jour.*point de la journee/, 'La base ne dispose pas encore de la nouvelle saisie des prises et du point. Exécutez le fichier SQL complet fourni pour cette version, puis reconnectez-vous.', 'closure', 'Supabase SQL Editor : supabase/livraison_complete.sql.'],
+  [/point de cette.*deja enregistre|rapport produits.*deja enregistre/, 'Ces montants ont déjà été validés. Consultez le point existant et ses prises ; une correction financière nécessite une régularisation par l’administrateur.', 'closure', 'Point de la journée de la date concernée.'],
+  [/total rapporte et justifie depasse|total declare depasse|total remis et justifie depasse/, 'Le cash, le Mobile Money, les dépenses et les crédits dépassent le total de toutes les prises de cette serveuse. Corrigez les montants rapportés ou justifiés dans le point de la journée.', 'closure', 'Cash, Mobile Money, dépenses et crédits de la serveuse.'],
+  [/nom de produit de 2 a 150/, 'Le nom du produit doit contenir entre 2 et 150 caractères. Raccourcissez ou complétez ce nom avant d’enregistrer.', 'products', 'Champ « Nom du produit » du catalogue.'],
+  [/nom de 2 a 150/, 'Le nom de la serveuse doit contenir entre 2 et 150 caractères. Raccourcissez ou complétez ce nom avant d’enregistrer.', 'team', 'Champ « Nom et prénoms » du personnel.'],
+  [/quantite du tarif|prix ou quantite du tarif/, 'La quantité couverte par le prix doit être un nombre entier de 1 à 1 000 et le prix doit être un montant entier positif. Corrigez le tarif du produit.', 'products', 'Champs « Prix pour », « Quantité du tarif » et « Prix de vente » du produit.'],
+  [/prix par lot/, 'La base doit être mise à jour pour enregistrer les prix par lot. Demandez à l’administrateur d’installer la mise à jour SQL « prix par lot », puis actualisez l’application.', 'products', 'Mise à jour du catalogue par l’administrateur.'],
+  [/ce produit existe deja/, 'Un produit porte déjà ce nom dans le catalogue. Retrouvez cette référence pour la modifier ou choisissez un nom distinct.', 'products', 'Champ « Nom du produit » du catalogue.'],
+  [/total declare depasse|total remis et justifie depasse/, 'Le cash, le Mobile Money, les dépenses et les crédits additionnés dépassent le montant de la fiche. Corrigez ces montants en les comparant à la marchandise prise ou aux ventes indiquées.', 'daily', 'Champs Cash remis, Mobile Money remis, Dépenses justifiées et Crédit client de la fiche.'],
+  [/depot depasse|depot ne peut pas depasser/, 'Le montant du dépôt dépasse les fonds disponibles. Vérifiez le montant et le mode Cash ou Mobile Money sélectionné.', 'manager', 'Montant et mode du dépôt dans « Compte du gérant ».'],
+  [/quantites incoherentes ou stock insuffisant/, 'Ce refus peut concerner plusieurs contrôles : reçu supérieur à zéro, vendu inférieur ou égal au reçu, reçu disponible en stock et casiers compatibles avec le produit. Vérifiez la ligne du produit nommé dans le message.', 'daily', 'Quantités reçues, vendues et casiers du produit cité ; stock disponible dans « Stock & inventaire ».'],
+  [/quantite nulle ou stock insuffisant/, 'La quantité doit être supérieure à zéro et ne pas dépasser le stock disponible. Vérifiez chaque produit de la remise.', 'manager', 'Quantités de la remise au gérant et stock du produit cité.'],
+  [/stock insuffisant pour inverser/, 'L’annulation retirerait plus de stock qu’il n’en reste actuellement. Consultez les ventes et les mouvements intervenus après cette opération avant toute régularisation.', 'stock', 'Historique des livraisons, inventaires et mouvements du produit.'],
+  [/stock initial deja compte/, 'Un inventaire de départ existe déjà pour ce produit. Choisissez un inventaire périodique pour le nouveau comptage.', 'stock', 'Champ « Nature du comptage ».'],
+  [/comptage depasse le stock initial/, 'Le stock compté est supérieur au stock de départ augmenté des approvisionnements enregistrés. Vérifiez le comptage et les livraisons manquantes.', 'stock', 'Quantités comptées et livraisons depuis le précédent inventaire.'],
+  [/periode deja cloturee|cloturez d abord la periode|respectez la date de paiement|versement depasse le reste du|net inferieur aux versements/, 'Vérifiez le statut de la période, sa date de paiement prévue, le reste dû et les versements déjà enregistrés. Une période validée conserve ses montants ; le net corrigé ne peut pas être inférieur au total déjà versé.', 'payroll', 'Dossier « Salaires » de la serveuse : période, date et montant du versement ou de la correction.'],
+  [/adresse e.mail ou mot de passe local incorrect/, 'L’adresse e-mail ou le mot de passe ne correspond pas à l’accès local préparé sur cet appareil. Utilisez les identifiants de la dernière connexion en ligne réussie.', 'start', 'Champs « Adresse e-mail » et « Mot de passe » de la connexion hors ligne.'],
+  [/connexion impossible/, 'La connexion n’a pas abouti. Ce message ne distingue pas un refus des identifiants d’une indisponibilité du réseau. Vérifiez l’adresse, le mot de passe et Internet ; les données locales restent accessibles si cet appareil a déjà été préparé.', 'start', 'Écran de connexion : adresse e-mail, mot de passe et connexion Internet.'],
+  [/operation.*refusee.*operations en attente/, 'Une opération précédente a été refusée et bloque les suivantes. Ouvrez « Vérifier » et consultez l’ampoule placée à côté de son motif avant de réessayer.', 'offline', 'Liste « Opérations en attente », première opération refusée.'],
+  [/telechargement a echoue|export a echoue|document n a pas pu/, 'Le fichier n’a pas pu être créé, téléchargé ou partagé. Réessayez le téléchargement et vérifiez que le navigateur autorise les fichiers ; utilisez le téléchargement si le partage du téléphone est indisponible.', 'documents', 'Bouton PDF, Excel ou partage du rapport concerné.'],
   [/stock insuffisant/, 'La quantité demandée est supérieure au stock disponible indiqué dans le message. Réduisez la quantité vendue, vérifiez le produit ou enregistrez un approvisionnement avant de réessayer.', 'stock'],
   [/detail totalise|détail totalise|total.*fiche indique|montant.*fiche indique/, 'Les quantités choisies ne donnent pas le montant global enregistré sur la fiche. Ajustez les quantités, le nombre de casiers vendus ou vérifiez le prix du produit ; la somme doit être identique.', 'daily'],
   [/quantites saisies representent|quantités saisies représentent|rapport doit inclure toutes les boissons|total vendu pour .* inferieur/, 'Les quantités du rapport ne correspondent pas aux fiches détaillées ou au montant total de la journée. Vérifiez les quantités déjà saisies par serveuse, puis ajoutez les boissons des fiches globales jusqu’à retrouver le montant total des fiches.', 'daily'],
   [/verifiez les bouteilles et les casiers|vérifiez les bouteilles et les casiers/, 'Le nombre de casiers dépasse le nombre de bouteilles saisi, ou ce produit ne se vend pas en casier. Corrigez les deux quantités affichées.', 'daily'],
   [/inventaire.*deja compte|inventaire.*déjà compté|comptage.*deja|comptage.*déjà/, 'Un comptage physique a déjà fixé le stock de ce produit après la fiche. Le diminuer maintenant compterait la vente deux fois. Vérifiez le mouvement d’inventaire ou demandez à l’administrateur une régularisation du stock.', 'stock'],
   [/journee.*cloturee|journée.*clôturée/, 'La clôture verrouille les opérations de cette journée. Le détail des boissons et les fiches doivent être vérifiés avant la clôture. Contactez l’administrateur pour connaître la procédure de régularisation.', 'closure'],
-  [/depasse.*marchandise|dépasse.*marchandise|confiez d abord|confiez d’abord/, 'Le compte du gérant sélectionné ne dispose pas d’assez de marchandise pour cette fiche. Vérifiez le gérant et le solde, puis enregistrez une remise avant de réessayer.', 'manager'],
+  [/montant depasse la valeur de marchandise|confiez d abord/, 'Le compte du gérant sélectionné ne dispose pas d’assez de marchandise pour cette fiche. Vérifiez le gérant et le solde, puis enregistrez une remise avant de réessayer.', 'manager'],
   [/total declare depasse|total déclaré dépasse|ecart.*superieur|écart.*supérieur/, 'Les montants saisis dépassent la valeur des boissons vendues. Vérifiez le cash, le Mobile Money, les dépenses et le crédit client.', 'daily'],
   [/plafond de dette|plafond des avances/, 'Le montant ferait dépasser le plafond autorisé pour cette serveuse. Vérifiez son solde dans « Dettes & manquants » ou contactez l’administrateur.', 'debts'],
   [/credit.*desactive|crédit.*désactivé|ventes a credit/, 'Les ventes à crédit sont désactivées dans les paramètres. Retirez le crédit de cette fiche ou demandez à l’administrateur de vérifier le réglage.', 'daily'],
   [/fiche existe deja|fiche.*déjà.*serveuse|a deja une fiche|a déjà une fiche/, 'Une fiche validée existe déjà pour cette serveuse à cette date. Consultez « Fiche du jour » et ouvrez la fiche existante.', 'daily'],
-  [/serveuse.*non active|serveuse.*introuvable/, 'Cette serveuse n’est pas éligible à la date choisie. Vérifiez la date et le dossier de la serveuse.', 'team'],
+  [/serveuse.*non active|serveuse.*introuvable|serveuse.*pas en service/, 'Cette serveuse n’est pas disponible ou n’est pas en service à la date choisie. Vérifiez la date et son dossier.', 'team'],
   [/date invalide|date ne peut pas etre dans le futur|date ne peut pas être dans le futur/, 'La date doit être valide et ne peut pas être postérieure à aujourd’hui. Corrigez la date de la fiche.', 'daily'],
-  [/compte gerant|compte gérant|selectionnez le gerant|sélectionnez le gérant/, 'Aucun compte gérant valide n’est associé à la fiche. Sélectionnez un compte gérant actif ou demandez à l’administrateur de le créer.', 'manager'],
+  [/gerant connecte|compte connecte.*gerer cette fiche/, 'La fiche doit être rattachée à la personne connectée. Vérifiez votre connexion et demandez à l’administrateur d’installer la mise à jour SQL « gérant connecté » si elle est signalée.', 'start', 'Nom de la personne connectée affiché sur la fiche et mise à jour de la base.'],
+  [/compte gerant|compte gérant|selectionnez le gerant|sélectionnez le gérant/, 'Le compte rattaché à cette opération n’est pas disponible. Vérifiez le nom de la personne connectée et demandez à l’administrateur de contrôler son accès.', 'manager'],
   [/session.*expiree|session.*expirée|reconnectez-vous/, 'La session de connexion a expiré. Reconnectez-vous, puis renvoyez l’opération depuis « Vérifier » si elle est en attente.', 'start'],
   [/connexion internet|connectez-vous a internet|connectez-vous à internet/, 'Cette opération nécessite une connexion Internet. Rétablissez la connexion puis réessayez.', 'offline'],
   [/role ne permet pas|action reservee|action réservée/, 'Votre rôle ne permet pas cette action. Demandez à l’administrateur de vérifier vos droits.', 'settings'],
   [/detail.*deja enregistre|détail.*déjà enregistré/, 'Les boissons de cette fiche ont déjà été détaillées. Ouvrez la fiche pour consulter les quantités enregistrées.', 'daily'],
 ];
 
-export function errorHelp(message: string): HelpContent {
+export function errorHelp(message: string, fallback = 'start'): HelpContent {
   const text = normalize(message);
   const match = errorRules.find(([pattern]) => pattern.test(text));
   return {
     title: 'Cause du message et correction',
-    body: `${match?.[1] || 'Cause signalée par la validation : ' + message + ' Vérifiez les données citées. Si le message indique une panne technique ou de configuration, réessayez avec une connexion stable ou contactez l’administrateur.'}${match ? ` Message exact : ${message}` : ''}`,
-    section: match?.[2] || 'daily',
+    body: match?.[1] || 'Le message ci-dessous est le motif disponible. Il ne permet pas de déterminer une cause plus précise. Vérifiez les informations citées et transmettez ce message à l’administrateur si le problème persiste.',
+    section: match?.[2] || fallback,
+    details: [
+      { label: 'Où vérifier', value: match?.[3] || guide.find(chapter => chapter.id === (match?.[2] || fallback))?.title || 'Opération et champs indiqués dans le message.' },
+      { label: 'Message exact', value: message },
+    ],
   };
 }
 
 const fieldRules: Rule[] = [
+  [/prix pour|quantite du tarif/, 'Choisissez combien de bouteilles ou unités couvre le prix : 1 pour un prix unitaire, 3 pour trois bouteilles à 1 000 FCFA, ou une autre quantité. Le stock reste compté en bouteilles ou unités.', 'products'],
+  [/prix de vente du lot/, 'Prix total du lot choisi dans « Prix pour ». Exemple : 1 000 FCFA pour 3 bouteilles donne exactement 2 000 FCFA pour 6. Un lot incomplet est calculé au prorata puis arrondi une seule fois au franc.', 'products'],
   [/parrain|personne de reference/, 'Nom et coordonnées utiles de la personne de référence de la serveuse. Cette information permet de la retrouver ou de la contacter si nécessaire.', 'team'],
   [/bouteilles par casier|conditionnement/, 'Nombre de bouteilles contenues dans un casier complet de cette référence, de 1 à 1 000. Exemple : avec un conditionnement de 24, 10 casiers et 2 bouteilles représentent 242 bouteilles.', 'products'],
   [/seuil.*stock|seuil d alerte.*bouteille/, 'Quantité à partir de laquelle le produit apparaît en stock bas : l’alerte se déclenche lorsque le stock est inférieur ou égal à ce seuil. Indiquez des bouteilles ou des unités selon le produit.', 'stock'],
@@ -141,7 +170,7 @@ const fieldRules: Rule[] = [
   [/justification.*depense/, 'Précisez l’objet de la dépense. Cette justification est obligatoire dès qu’un montant de dépense est déclaré.', 'daily'],
   [/depenses/, 'Dépenses réelles et justifiées liées à cette fiche. Elles expliquent une partie des ventes non remise en cash ou Momo.', 'daily'],
   [/credit client|client et contact|nom et contact/, 'Indiquez le crédit accordé et les coordonnées permettant son suivi. Les crédits de la fiche sont enregistrés comme dettes de la serveuse.', 'daily'],
-  [/serveuse|personne concernee/, 'Choisissez la personne à laquelle cette opération appartient. Pour une fiche, seules les personnes éligibles sans fiche déjà validée à cette date sont proposées.', 'team'],
+  [/serveuse|personne concernee/, 'Choisissez la personne à laquelle cette opération appartient. Une serveuse peut prendre des produits plusieurs fois avant son point de journée ; chaque prise augmente automatiquement son total.', 'team'],
   [/compte.*gerant|compte a consulter/, 'Sélectionnez le gérant auquel rattacher les opérations. Un gérant consulte son propre compte ; l’administrateur peut choisir un compte ou une vente directe.', 'manager'],
   [/salaire mensuel|nouveau salaire/, 'Salaire mensuel de référence en FCFA entiers, modifiable par l’administrateur. Une période déjà ouverte conserve sa référence.', 'payroll'],
   [/delai.*paiement/, 'Nombre de jours après la fin de la période pour prévoir le paiement, de 0 à 90. Vide dans le réglage individuel signifie délai global ; les périodes ouvertes ne changent pas.', 'payroll'],

@@ -55,16 +55,19 @@ async function snapshot() {
 }
 
 describe.sequential('complete SQL file for Supabase SQL Editor', () => {
-  it.each([5, 7, 10, 12, 13, 14, 15])('updates a base at migration %i and safely accepts a second execution', async through => {
+  it.each([5, 7, 10, 12, 13, 14, 15, 16, 17, 18])('updates a base at migration %i and safely accepts a second execution', async through => {
     await fixture(through);
     const result = await db!.exec(sql);
     const controls = result.at(-1)!.rows[0] as Record<string, unknown>;
-    expect(controls.resultat).toBe('Livraison SQL 006 a 015 terminee');
+    expect(controls.resultat).toBe('Livraison SQL 006 a 018 terminee');
     for (const [key, value] of Object.entries(controls)) if (key.endsWith('_ok')) expect(value, key).toBe(true);
     await user();
     let data = await snapshot();
     expect(data.featureVersion).toBe(4);
     expect(data.dailyProductReportVersion).toBe(1);
+    expect(data.pricingVersion).toBe(1);
+    expect(data.connectedManagerVersion).toBe(1);
+    expect(data.dailyCollectionVersion).toBe(1);
     expect(data.products.find(p => p.id === product)).toMatchObject({ stock: 240, cost: 600, price: 800, pack: 24, family: 'sobebra', stockUnit: 'bottle' });
     const fine = randomUUID(), period = randomUUID();
     await command('debt.create', { id: randomUUID(), employeeId: employee, date: '2026-01-10', kind: 'shortage', amount: 5000, note: 'Manquant historique' });

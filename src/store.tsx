@@ -274,6 +274,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const current = stateRef.current;
     if (!current.profile) throw new Error('Connectez-vous pour continuer.');
     if (!allowed(current.profile, command.type)) throw new Error('Votre rôle ne permet pas cette action.');
+    if (supabase && command.type === 'sheet.issue' && current.data.dailyCollectionVersion !== 1) throw new Error('Installez la mise à jour « point de la journée » dans la base avant d’enregistrer les produits pris.');
+    if (supabase && (command.type === 'day.products' || (command.type === 'day.close' && command.payload.collections?.length)) && current.data.dailyCollectionVersion !== 1) throw new Error('Installez la mise à jour « point de la journée » dans la base avant de valider ce point.');
+    if (supabase && command.type === 'sheet.create' && command.payload.managerAssignment === 'connected' && current.data.connectedManagerVersion !== 1) throw new Error('Installez la mise à jour « gérant connecté » dans la base avant de valider cette fiche.');
+    if (supabase && (command.type === 'product.create' || command.type === 'product.update') && (command.payload.priceQuantity ?? 1) > 1 && current.data.pricingVersion !== 1) throw new Error('Installez la mise à jour « prix par lot » dans la base avant d’enregistrer ce tarif.');
     if (supabase && base.current && !hasOfflineAccess(base.current)) throw new Error('Renouvelez votre accès avec une connexion Internet.');
     if (supabase && command.type === 'profile.role' && (!navigator.onLine || !authenticated.current)) throw new Error('La modification des droits nécessite une connexion Internet et une session active.');
     if (supabase && (command.type.startsWith('manager.') || (command.type === 'sheet.create' && command.payload.mode === 'amount')) && current.data.calculationVersion !== 3) throw new Error('Installez la migration « saisie en montants » avant cette opération.');

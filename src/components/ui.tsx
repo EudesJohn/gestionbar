@@ -53,4 +53,8 @@ export function Modal({ title, description, children, onClose, wide = false }: {
   return <HelpScope value={sectionForTitle(title, parentSection)}><dialog ref={ref} aria-labelledby={id} className={`modal ${wide ? 'modal-wide' : ''}`} onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === e.currentTarget) { const r = e.currentTarget.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) onClose(); } }}><div className="modal-heading"><div><h2 id={id}>{title}</h2>{description && <p>{description}</p>}</div><button type="button" className="icon-button" aria-label="Fermer" onClick={onClose}><X size={20} /></button></div>{children}</dialog></HelpScope>;
 }
 export function FormFooter({ busy, onClose, label = 'Enregistrer' }: { busy: boolean; onClose: () => void; label?: string }) { return <div className="form-footer"><Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Annuler</Button><Button type="submit" disabled={busy} icon={busy ? LoaderCircle : undefined}>{busy ? 'Enregistrement…' : label}</Button></div>; }
-export function ErrorMessage({ error }: { error: string }) { return error ? <div className="form-error-wrap"><div className="form-error" role="alert">{error}</div><HelpTip content={errorHelp(error)} /></div> : null; }
+export function ErrorMessage({ error, variant = 'form', children }: { error: string; variant?: 'form' | 'banner'; children?: ReactNode }) {
+  const section = useHelpSection();
+  if (!error) return null;
+  return <div className={variant === 'banner' ? 'status-banner error-banner' : 'form-error-wrap'}><div className={variant === 'banner' ? 'error-banner-message' : 'form-error'}><span role="alert">{error}</span><HelpTip key={error} content={errorHelp(error, section)} /></div>{children}</div>;
+}

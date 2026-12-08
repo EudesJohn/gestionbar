@@ -40,6 +40,7 @@ export function HelpTip({ content }: { content: HelpContent }) {
     <div ref={popover} id={id} popover="auto" role="dialog" aria-label={`Explication : ${content.title}`} className="help-popover" onToggle={event => setOpened(event.newState === 'open')}>
       <div className="help-popover-heading"><Lightbulb size={18} aria-hidden="true" /><strong>{content.title}</strong><button type="button" className="help-close" aria-label="Fermer l’aide" popoverTarget={id} popoverTargetAction="hide"><X size={17} /></button></div>
       <p>{content.body}</p>
+      {content.details && <dl className="help-details">{content.details.map(detail => <div key={detail.label}><dt>{detail.label}</dt><dd>{detail.value}</dd></div>)}</dl>}
       {content.example && <p className="help-example">Exemple : {content.example}</p>}
       <button type="button" className="help-manual-link" onClick={() => { popover.current?.hidePopover(); openManual(content.section); }}><BookOpen size={15} />Lire ce chapitre du manuel</button>
     </div>

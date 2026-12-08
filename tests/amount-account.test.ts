@@ -83,11 +83,16 @@ describe('amount-only daily entry and custody invariants', () => {
     expect(() => applyCommand(data, { type: 'sheet.reverse', payload: { id: sheet.id, reason: 'Correction étrangère' } }, other)).toThrow('autre compte');
     expect(() => applyCommand(data, { type: 'debt.settle', payload: { id: data.debts[0].id, amount: 100, method: 'cash', date: today(), note: '' } }, other)).toThrow('autre compte');
   });
-  it('does not append custody operations to a closed date', () => {
+  it('allows funded deposits and value counts after the point while keeping the original sales and remises locked', () => {
     let data = entrust(fixture());
+    data=applyCommand(data,{type:'sheet.create',payload:amountSheet()},manager);
     data.closures.push({ id: 'closed', date: today(), closedAt: new Date().toISOString(), note: 'Contrôle terminé' });
-    expect(() => applyCommand(data, { type: 'manager.deposit', payload: { id: randomUUID(), managerId: manager.id, date: today(), amount: 1, method: 'cash', note: 'Après clôture' } }, manager)).toThrow('clôturée');
-    expect(() => applyCommand(data, { type: 'manager.inventory', payload: { id: randomUUID(), managerId: manager.id, date: today(), actual: 0, note: 'Après clôture' } }, manager)).toThrow('clôturée');
+    const sheets=structuredClone(data.sheets);
+    data=applyCommand(data, { type: 'manager.deposit', payload: { id: randomUUID(), managerId: manager.id, date: today(), amount: 1000, method: 'cash', note: 'Après clôture' } }, manager);
+    expect(managerBalance(data,manager.id).cash).toBe(79000);
+    data=applyCommand(data, { type: 'manager.inventory', payload: { id: randomUUID(), managerId: manager.id, date: today(), actual: 20000, note: 'Après clôture' } }, manager);
+    expect(data.managerInventories[0].gap).toBe(0);expect(data.sheets).toEqual(sheets);
+    expect(()=>entrust(data,1)).toThrow('clôturée');
     expect(() => applyCommand(data, { type: 'manager.reverse', payload: { id: data.managerLedger[0].id, reason: 'Correction après clôture' } }, admin)).toThrow('clôturée');
   });
 });

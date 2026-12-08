@@ -6,15 +6,16 @@ import { managerBalance } from '../lib/domain';
 import { dateLabel, fcfa, money, today, uid } from '../lib/format';
 import type { Command, CustodyLine } from '../types';
 import { Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, PageTitle, SectionTitle, Select, Stat } from './ui';
-import { custodyValue,quantityLabel } from '../lib/business';
+import { custodyValue,priceLabel,quantityLabel } from '../lib/business';
 import { QuantityInput } from './BottleStockPages';
 import { CreateAccount } from './AccountsPanel';
 
 const amountInput = { type: 'number', min: 0, max: 1000000000, step: 1, inputMode: 'numeric' } as const;
-const labels = { entrust: 'Marchandise confiée', sales: 'Fiche serveuse', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse' };
+const labels = { entrust: 'Marchandise confiée', sales: 'Produits pris / fiche serveuse', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse' };
 
 function custodyDetail(line: CustodyLine) {
   if (line.stockUnit === 'case') return `${line.quantity} casier(s) × ${fcfa(line.price)}`;
+  if ((line.priceQuantity ?? 1) > 1) return `${line.quantity} bouteilles / unités · ${priceLabel(line)}${line.casePrice ? ` · casier : ${fcfa(line.casePrice)}` : ''} = ${fcfa(line.amount ?? 0)}`;
   if (line.amount === undefined) return `${line.quantity} bouteilles / unités · prix unitaire de référence ${fcfa(line.price)}`;
   if (line.casePrice && line.pack) {
     const cases = Math.floor(line.quantity / line.pack), loose = line.quantity % line.pack;
@@ -25,7 +26,7 @@ function custodyDetail(line: CustodyLine) {
 
 export function ManagerAccount({ notify }: { notify: (message: string) => void }) {
   const { data, profile, profiles, demo } = useStore();
-  const managers = profiles.filter(p => p.role === 'manager');
+  const managers = profiles.filter(p => p.role === 'manager' || (data.connectedManagerVersion === 1 && p.id === profile?.id && p.role === 'admin'));
   const [selectedManagerId, setManagerId] = useState('');
   const managerId = profile?.role === 'manager' ? profile.id : managers.find(p => p.id === selectedManagerId)?.id || managers[0]?.id || '';
   const [creating, setCreating] = useState(false);
@@ -37,7 +38,7 @@ export function ManagerAccount({ notify }: { notify: (message: string) => void }
   return <>
     <PageTitle eyebrow="LE COMPTOIR, EN VALEUR" title="Compte du gérant" description="Marchandise confiée au prix de vente, fonds encaissés et dépôts au promoteur."
       actions={<>{profile?.role === 'admin' && <Button icon={Package} disabled={!managerId} onClick={() => setModal('entrust')}>Confier des casiers</Button>}<Button variant="secondary" icon={Banknote} disabled={!managerId} onClick={() => setModal('deposit')}>Enregistrer un dépôt</Button><Button variant="secondary" icon={ClipboardCheck} disabled={!managerId} onClick={() => setModal('inventory')}>Inventaire en valeur</Button></>} />
-    {profile?.role === 'admin' && <div className="manager-picker"><Field label="Compte à consulter"><Select value={managerId} onChange={e => setManagerId(e.target.value)}><option value="">Choisir le gérant</option>{managers.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}</Select></Field></div>}
+    {profile?.role === 'admin' && <div className="manager-picker"><Field label="Compte à consulter"><Select value={managerId} onChange={e => setManagerId(e.target.value)}><option value="">Choisir le gérant</option>{managers.map(p => <option value={p.id} key={p.id}>{p.name}{p.id === profile.id ? ' · mon compte' : ''}</option>)}</Select></Field></div>}
     {!managerId && <Empty title="Créez d’abord le compte du gérant" text={demo ? 'La création de vrais comptes est disponible sur le site connecté à Supabase.' : 'Créez un accès personnel pour votre gérant. Vous pourrez ensuite lui confier la marchandise.'}>
       {profile?.role === 'admin' && <Button icon={Plus} disabled={demo} onClick={() => setCreating(true)}>Créer un gérant</Button>}
     </Empty>}

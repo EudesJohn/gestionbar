@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFile, readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Data } from '../src/types';
 import { today } from '../src/lib/format';
 
@@ -46,11 +46,102 @@ beforeAll(async () => {
   await db.exec('set role authenticated'); await user();
 }, 60000);
 afterAll(async () => { await db?.close(); });
+afterEach(async () => { await user(); });
 describe.sequential('new business requirements in PostgreSQL', () => {
+  it('prices three bottles at 1000 exactly across sales, custody, receipts and inventories and freezes their tariff', async () => {
+    const pid = await product('Lot de trois'), eid = await employee(), date = today(), sheetId = randomUUID();
+    const current = (await snapshot()).products.find(p => p.id === pid)!;
+    await command('product.update', { ...current, price: 1000, priceQuantity: 3, casePrice: 8000, cost: 200 });
+    await command('manager.entrust', { id: randomUUID(), managerId: manager, date, note: 'Un lot de trois bouteilles', lines: [{ productId: pid, quantity: 3 }] });
+    await command('stock.supply', { productId: pid, quantity: 6, date, supplier: 'Fournisseur test', note: 'Livraison par six', purchaseAmount: 1200 });
+    await command('sheet.create', { id: sheetId, mode: 'products', date, employeeId: eid, lines: [{ productId: pid, received: 6, sold: 6 }], cash: 2000, momo: 0, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '', note: '' });
+    await command('inventory.record', { id: randomUUID(), date, kind: 'periodic', note: 'Comptage du tarif par lot', lines: [{ productId: pid, actual: 237 }] });
+    let data = await snapshot();
+    expect(data.pricingVersion).toBe(1);
+    expect(data.sheets.find(s => s.id === sheetId)?.lines[0]).toMatchObject({ price: 1000, priceQuantity: 3, amount: 2000 });
+    expect(data.managerLedger.find(e => e.lines?.[0]?.productId === pid)).toMatchObject({ merchandiseDelta: 1000, lines: [{ price: 1000, priceQuantity: 3, amount: 1000 }] });
+    expect(data.stockReceipts?.find(r => r.productId === pid)).toMatchObject({ price: 1000, priceQuantity: 3 });
+    expect(data.inventories?.at(-1)?.lines[0]).toMatchObject({ sold: 9, price: 1000, priceQuantity: 3 });
+    const stats = (await db.query<{ result: { products: { id: string; sales: number; gain: number }[] } }>('select public.inventory_statistics($1,$1,null) result', [date])).rows[0].result;
+    expect(stats.products.find(p => p.id === pid)).toMatchObject({ sales: 3000, gain: 1200 });
+    const history = { sheets: data.sheets, receipts: data.stockReceipts, inventories: data.inventories, ledger: data.managerLedger };
+    await command('product.update', { ...data.products.find(p => p.id === pid)!, price: 1200, priceQuantity: 1 });
+    data = await snapshot();
+    expect({ sheets: data.sheets, receipts: data.stockReceipts, inventories: data.inventories, ledger: data.managerLedger }).toEqual(history);
+    expect((await db.query<{ n: number }>('select public.priced_amount(6,1000,3)::integer n')).rows[0].n).toBe(2000);
+    expect((await db.query<{ n: number }>('select public.priced_amount(1,1000,3)::integer n')).rows[0].n).toBe(333);
+  });
+  it('assigns a new connected sheet to the signed-in account and preserves old request assignment', async () => {
+    const pid = await product('Compte connecté'), eid = await employee(), date = today(), id = randomUUID();
+    await command('manager.entrust', { id: randomUUID(), managerId: admin, date, note: 'Comptoir du compte connecté', lines: [{ productId: pid, quantity: 10 }] });
+    const payload = { id, mode: 'amount', managerAssignment: 'connected', managerId: manager, date, employeeId: eid, merchandiseValue: 1000, importedValue: null, cash: 1000, momo: 0, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '', clientCredits: [], note: '' };
+    const request = randomUUID(); await command('sheet.create', payload, request); await command('sheet.create', payload, request);
+    const data = await snapshot();
+    expect(data.connectedManagerVersion).toBe(1);
+    expect(data.sheets.find(s => s.id === id)?.managerId).toBe(admin);
+    expect(data.managerLedger.filter(e => e.sheetId === id)).toHaveLength(1);
+    await command('manager.deposit', { id: randomUUID(), managerId: admin, date, amount: 500, method: 'cash', note: 'Dépôt de mon compte' });
+    const otherEmployee = await employee();
+    await user(manager);
+    const otherId = randomUUID();
+    await command('sheet.create', { ...payload, id: otherId, employeeId: otherEmployee, managerId: admin });
+    expect((await snapshot()).sheets.find(s => s.id === otherId)?.managerId).toBe(manager);
+    await user();
+  });
+  it('records repeated product takes and settles a single end-of-day point per server', async () => {
+    const pid=await product('Prises répétées'),eid=await employee(),date='2026-01-04';
+    await command('manager.entrust',{id:randomUUID(),managerId:admin,date,note:'Marchandise confiée au compte admin',lines:[{productId:pid,quantity:12}]});
+    const first=randomUUID(),second=randomUUID();
+    await command('sheet.issue',{id:first,date,employeeId:eid,merchandiseValue:1000});
+    await command('sheet.issue',{id:second,date,employeeId:eid,merchandiseValue:2000});
+    let data=await snapshot();expect(data.sheets.filter(s=>s.employeeId===eid&&s.collectionStatus==='pending')).toHaveLength(2);
+    const request=randomUUID(),point={date,note:'',collections:[{employeeId:eid,cash:2000,momo:500,expense:0,expenseNote:'',clientCredits:[]}]};
+    await command('day.close',point,request);await command('day.close',point,request);
+    data=await snapshot();const takes=data.sheets.filter(s=>s.employeeId===eid&&s.date===date);
+    expect(takes.map(s=>s.merchandiseValue).sort()).toEqual([1000,2000]);expect(takes.every(s=>s.collectionStatus==='recorded')).toBe(true);
+    expect(takes.reduce((sum,s)=>sum+s.cash,0)).toBe(2000);expect(takes.reduce((sum,s)=>sum+s.momo,0)).toBe(500);expect(takes.reduce((sum,s)=>sum+s.shortage,0)).toBe(500);
+    expect(data.debts.find(d=>d.employeeId===eid&&d.kind==='shortage')?.amount).toBe(500);
+    expect(data.managerLedger.filter(e=>e.sheetId===first||e.sheetId===second).filter(e=>e.kind==='sales')).toHaveLength(2);
+    expect(new Set(takes.map(s=>s.collectionSheetId)).size).toBe(1);
+    expect(data.managerLedger.filter(e=>e.kind==='collection'&&takes.some(s=>s.id===e.sheetId))).toHaveLength(1);
+  });
   it('migrates existing case units and prices without rewriting original movements',async()=>{
     const data=await snapshot();expect(data.products.find(p=>p.id===legacyBeer)).toMatchObject({family:'sobebra',pack:24,cost:600,price:800,casePrice:19200,stock:240});expect(data.products.find(p=>p.id===legacyVoddy)).toMatchObject({family:'other',pack:1,cost:500,price:1000,stock:96});
     expect(data.movements.find(m=>m.productId===legacyBeer)?.quantity).toBe(240);
     await db.exec('reset role');expect((await db.query<{n:number}>('select quantity::integer n from public.stock_movements where product_id=$1',[legacyBeer])).rows[0].n).toBe(10);await db.exec('set role authenticated');await user();
+  });
+  it('keeps each manager point separate, closes after the last account, and rejects receipt collisions atomically',async()=>{
+    const pid=await product('Deux comptes',240,true),eid=await employee(),date='2026-01-11';
+    for(const mid of [admin,manager])await command('manager.entrust',{id:randomUUID(),managerId:mid,date,note:'Remise pour deux comptes',lines:[{productId:pid,quantity:10}]});
+    const first=randomUUID(),second=randomUUID(),takeRequest=randomUUID();
+    const take={id:first,date,employeeId:eid,merchandiseValue:1000};
+    await command('sheet.issue',take,takeRequest);await command('sheet.issue',take,takeRequest);
+    await expect(command('sheet.issue',{...take,id:randomUUID(),merchandiseValue:2000},takeRequest)).rejects.toThrow('Identifiant');
+    await user(manager);await command('sheet.issue',{id:second,date,employeeId:eid,merchandiseValue:2000});
+    await expect(command('day.close',{date,note:'',collections:[{employeeId:eid,managerId:admin,cash:1000,momo:0,expense:0,expenseNote:'',clientCredits:[]}]})).rejects.toThrow('autre compte');
+    const request=randomUUID(),point={date,note:'',collections:[{employeeId:eid,cash:1500,momo:0,expense:200,expenseNote:'Transport justifié',clientCredits:[{client:'Client Koffi',contact:'97000000',amount:200}]}]};
+    await command('day.close',point,request);await command('day.close',point,request);
+    let data=await snapshot();expect(data.closures.some(c=>c.date===date)).toBe(false);expect(data.sheets.find(s=>s.id===second)).toMatchObject({cash:1500,expense:200,credit:200,shortage:100,collectionStatus:'recorded'});
+    await expect(command('sheet.issue',{id:randomUUID(),date,employeeId:eid,merchandiseValue:1000})).rejects.toThrow('déjà enregistré');
+    await user();const before=await snapshot();
+    await expect(command('day.close',{date,note:'',collections:[{employeeId:eid,cash:1500,momo:0,expense:0,expenseNote:'',clientCredits:[]}]})).rejects.toThrow('dépasse');
+    expect(await snapshot()).toEqual(before);
+    await command('day.close',{date,note:'',collections:[{employeeId:eid,managerId:admin,cash:1000,momo:0,expense:0,expenseNote:'',clientCredits:[]}]});
+    data=await snapshot();expect(data.closures.some(c=>c.date===date)).toBe(true);
+    expect(data.managerLedger.filter(l=>l.kind==='collection'&&[first,second].includes(l.sheetId||''))).toHaveLength(2);
+    expect(data.managerLedger.find(l=>l.kind==='collection'&&l.sheetId===first)).toMatchObject({managerId:admin,cashDelta:1000});
+    expect(data.managerLedger.find(l=>l.kind==='collection'&&l.sheetId===second)).toMatchObject({managerId:manager,cashDelta:1500,employeeDebt:300});
+    await command('manager.deposit',{id:randomUUID(),managerId:admin,date,amount:500,method:'cash',note:'Dépôt après le point'});
+    expect((await snapshot()).managerLedger.at(-1)).toMatchObject({kind:'deposit',cashDelta:-500});
+  });
+  it('completes product quantities once after the point without editing its finances or closure metadata',async()=>{
+    const date='2026-01-04',pid=await product('Complément quotidien',240,true),before=await snapshot();
+    const request=randomUUID(),payload={date,productTotals:[{productId:pid,sold:3,casesSold:0}]};
+    await command('day.products',payload,request);await command('day.products',payload,request);
+    const data=await snapshot();expect(data.closures.find(c=>c.date===date)).toMatchObject({...before.closures.find(c=>c.date===date),productTotals:[{productId:pid,sold:3,amount:3000,costAmount:1800}]});
+    expect(data.sheets).toEqual(before.sheets);expect(data.debts).toEqual(before.debts);expect(data.managerLedger).toEqual(before.managerLedger);expect(data.products).toEqual(before.products);
+    await expect(command('day.products',payload)).rejects.toThrow('déjà enregistré');
+    await db.exec('reset role');await expect(db.query("update public.day_closures set note='Modification non autorisée' where date=$1",[date])).rejects.toThrow('interdite');await db.exec('set role authenticated');await user();
   });
   it('stores 10 cases and 2 bottles as 242 and permits 7 loose bottles', async () => {
     expect((await db.query<{ n: number }>('select public.bottles(10,2,24)::integer n')).rows[0].n).toBe(242);

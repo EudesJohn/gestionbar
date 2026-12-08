@@ -1,94 +1,39 @@
-# Exécuter la livraison SQL complète
+# Fichier SQL unique de cette livraison
 
-Le fichier prêt à copier est [supabase/livraison_complete.sql](../supabase/livraison_complete.sql).
-Il contient intégralement les migrations 006 à 015, dans l’ordre, avec détection
-des étapes déjà installées et une transaction commune. Les sources de référence
-restent les fichiers de `supabase/migrations/`.
+Le seul fichier à exécuter est [supabase/livraison_complete.sql](../supabase/livraison_complete.sql).
+Il contient toutes les modifications des migrations 006 à 018, dans un bloc transactionnel. Il reconnaît les étapes déjà installées. Il n’est pas nécessaire de copier les migrations séparément.
 
-## Base concernée
+## Exécution
 
-Utiliser la base existante de Comptoir, avec ses migrations 001 à 005 déjà
-installées. Le script vérifie ces prérequis avant les changements. Il accepte
-également une base qui possède déjà 006, 007 ou une partie des étapes V4
-complètement installées. Une étape reconnue n’est pas rejouée : le stock n’est
-donc pas reconverti lors d’une seconde exécution.
+1. Synchroniser les opérations en attente des appareils et fermer les anciennes sessions pendant la mise à jour.
+2. Dans le projet Supabase existant de Comptoir, ouvrir **SQL Editor → New query**, avec le rôle `postgres`.
+3. Copier **tout** `supabase/livraison_complete.sql` et l’exécuter en une seule requête. Aucune variable n’est à remplacer.
+4. Le dernier résultat doit indiquer **Livraison SQL 006 a 018 terminee**, avec tous les contrôles `_ok` à `true`.
+5. Se reconnecter à l’application publiée. La fiche doit proposer la serveuse et le montant des produits pris ; le nom du gérant connecté est affiché automatiquement.
 
-La migration 007 est réexécutable et maintient le réglage actuel du projet :
-l’authentification MFA n’est pas obligatoire. Les rôles, limites de session,
-révocations et contrôles serveur du projet sont conservés.
+Le fichier vise la base existante du projet, dont les migrations 001 à 005 sont déjà installées. Ces prérequis sont contrôlés avant tout changement. Une base partiellement installée provoque un refus et l’annulation de toute la transaction. Ce script n’est pas une réinitialisation de base et ne crée aucun compte, mot de passe ou jeu de démonstration.
 
-## Exécution dans Supabase
+## Changements compris
 
-1. Synchroniser les opérations en attente sur les appareils, puis fermer les
-   anciennes sessions pendant la mise à jour.
-2. Dans le projet Supabase concerné, ouvrir **SQL Editor → New query** avec le
-   rôle `postgres`.
-3. Ouvrir `supabase/livraison_complete.sql`, copier **tout le fichier**, puis
-   l’exécuter en une seule requête. Il ne contient aucune variable à remplacer.
-4. Le résultat final doit indiquer `Livraison SQL 006 a 015 terminee`, avec tous
-   les contrôles à `true`.
-5. Vérifier les familles, conditionnements et prix hérités dans le catalogue,
-   puis enregistrer le comptage initial réel, réserve et comptoir compris.
+- Familles de produits, stock en bouteilles, inventaires, historiques, sanctions, périodes de paie et correctifs antérieurs.
+- Prix d’une bouteille ou d’un lot : exemple **1 000 FCFA pour 3 bouteilles**, sans conserver un prix unitaire décimal arrondi.
+- Attribution des nouvelles prises à la personne authentifiée ; les demandes historiques déjà en attente gardent leur attribution et leur identifiant.
+- Plusieurs prises de marchandise pour une même serveuse et une même date.
+- Point de journée par serveuse et gérant : cash, Mobile Money, dépenses justifiées, clients à crédit et manquant calculé. Les encaissements sont enregistrés une seule fois pour toutes les prises d’un point.
+- Point de chaque gérant indépendant ; la dernière validation des comptes ferme la journée entière.
+- Complément unique des quantités de produits après le point, sans modifier les encaissements ni les métadonnées de la clôture.
+- Dépôts et comptages en valeur possibles après le point ; l’argent peut ainsi être déposé une fois qu’il a été reçu.
+- Permissions, contrôle des rôles, demandes idempotentes, audit et coûts d’achat réservés à l’administrateur.
 
-## Base déjà à jour jusqu’à 012 : correctif des tests réels
+Les rapports PDF/Excel sont réalisés par l’application. Ils couvrent le jour, la semaine du lundi au dimanche ou le mois choisi, jusqu’à aujourd’hui pour une période en cours. Les rapports financiers sont filtrables par gérant et serveuse ; les quantités quotidiennes de produits concernent l’établissement entier.
 
-Exécuter uniquement
-[202612080013_live_qa_corrections.sql](../supabase/migrations/202612080013_live_qa_corrections.sql)
-dans **SQL Editor**, avec le rôle `postgres`. Le résultat doit indiquer
-`Correctif SQL 013 termine`. Le fichier est réexécutable et vérifie ses prérequis.
+Le fichier SQL est livré pour exécution par le propriétaire du projet. Sa génération et les tests locaux n’appliquent pas le schéma à Supabase distant. Si la base n’a pas encore reçu la migration, l’application signale la mise à jour nécessaire avant une nouvelle prise ou un tarif par lot.
 
-Ce correctif retire l’ambiguïté SQL qui empêchait d’annuler une fiche détaillée.
-Il conserve les contrôles de journée clôturée, d’inventaire et de dette déjà
-remboursée. Il enregistre aussi le conditionnement, le prix casier et le montant
-des nouvelles remises au gérant. Les anciennes écritures restent conservées.
-
-Une annulation déjà refusée reste visible dans les opérations en attente de
-l’appareil qui l’a saisie. Après installation du correctif, ouvrir **Vérifier**,
-puis utiliser **Réessayer cette opération** pour renvoyer la même demande avec
-son identifiant d’origine. Les opérations suivantes attendent sa confirmation.
-Ne pas supprimer les données locales pour résoudre ce refus.
-
-## Base déjà à jour jusqu’à 013 : saisie rapide et détail des boissons
-
-Exécuter
-[202612090014_daily_product_totals.sql](../supabase/migrations/202612090014_daily_product_totals.sql)
-dans **SQL Editor**, avec le rôle `postgres`. La migration ajoute la commande qui
-enregistre les quantités totales vendues par boisson lors de la clôture, toutes
-serveuses confondues. Les quantités déjà détaillées dans les fiches sont préremplies
-et incluses dans le total. Les anciennes fiches et les écritures du compte gérant
-restent conservées.
-
-Exécuter ensuite le correctif 015 ci-dessous.
-
-## Base déjà à jour jusqu’à 014 : correctif de clôture
-
-Exécuter uniquement
-[202612090015_daily_product_totals_fix.sql](../supabase/migrations/202612090015_daily_product_totals_fix.sql)
-dans **SQL Editor**, avec le rôle `postgres`. Ce correctif supprime l’erreur
-`column reference "item" is ambiguous` dans la validation des quantités et
-réserve les coûts d’achat du rapport aux administrateurs. Il est réexécutable,
-ne supprime aucune donnée et ne modifie ni les fiches, ni les dettes, ni le
-compte gérant. La migration 014 déjà exécutée n’a pas à être relancée.
-
-Une erreur de prérequis ou un état partiellement installé annule la transaction
-commune. Le script ne supprime aucune table et ne remet pas la base à zéro.
-Il n’ajoute aucun compte, mot de passe ou exemple métier. Les prix par casier
-historiques sont convertis en prix unitaires entiers selon le conditionnement
-connu ; les quantités, dénominations et prix originaux restent archivés.
-
-Le fichier installe la partie base de données : familles, stock, inventaires,
-statistiques, sanctions, périodes, paiements, versions de bulletins, RLS et audit.
-Les écrans, l’export PDF, l’impression et le partage WhatsApp utilisent le code
-de l’application et nécessitent sa publication correspondante.
-
-## Régénérer et vérifier le fichier
+## Vérification locale
 
 ```powershell
 npm run build:sql
 npm run test:sql
 ```
 
-Ces tests emploient PostgreSQL embarqué (PGlite), sans connexion ni écriture dans
-la base Supabase distante. Ils vérifient la mise à jour depuis plusieurs états,
-la répétition sans reconversion du stock, la conservation des bulletins et
-l’annulation complète si une étape intermédiaire est incohérente.
+Les tests utilisent PostgreSQL embarqué (PGlite). Ils vérifient les mises à jour depuis plusieurs états de base, la répétition du fichier sans reconversion du stock, la conservation de l’historique, les prises répétées, les points avec plusieurs gérants, les crédits, les rejouements après perte de réponse et le complément des produits.

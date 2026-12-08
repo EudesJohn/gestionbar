@@ -1,18 +1,18 @@
 import type { Command, Data, Debt, DailyProductTotal, Employee, ProductSalesEntry, Profile, Sheet } from '../types';
 import { today, uid as newId } from './format';
-import { custodyValue, lineAmount,recoverableDebt } from './business';
+import { custodyValue, lineAmount, pricedAmount, recoverableDebt, saleAmount } from './business';
 import { applyFeatureCommand, regularizeRepayment,recoverPayrollDebt } from './feature-domain';
 
 export const activeSheets = (data: Data, date?: string) => data.sheets.filter(s => s.status === 'validated' && (!date || s.date === date));
 export const salesValue = (sheet: Sheet) => sheet.mode === 'amount' ? sheet.merchandiseValue || 0 : sheet.lines.reduce((sum, l) => sum + lineAmount(l), 0);
-export const receivedValue = (sheet: Sheet) => sheet.mode === 'amount' ? sheet.merchandiseValue || 0 : sheet.lines.reduce((sum, l) => sum + l.received * l.price, 0);
+export const receivedValue = (sheet: Sheet) => sheet.mode === 'amount' ? sheet.merchandiseValue || 0 : sheet.lines.reduce((sum, l) => sum + pricedAmount(l.received, l.price, l.priceQuantity), 0);
 export const accountableValue = (sheet: Sheet) => sheet.mode === 'amount' || sheet.shortageBasis === 'received' ? receivedValue(sheet) : salesValue(sheet);
 export const shortageValue = (sheet: Sheet) => accountableValue(sheet) - sheet.cash - sheet.momo - sheet.expense - sheet.credit;
 // Unsold bottles remain available at their unit price. A case discount applies
 // only to bottles actually sold as a complete case, never to the remainder.
 export const remainingValue = (sheet: Sheet) => sheet.mode === 'amount'
   ? receivedValue(sheet) - salesValue(sheet)
-  : sheet.lines.reduce((sum, line) => sum + (line.received - line.sold) * line.price, 0);
+  : sheet.lines.reduce((sum, line) => sum + pricedAmount(line.received - line.sold, line.price, line.priceQuantity), 0);
 export const debtTotal = (data: Data, employeeId?: string) => data.debts.filter(d => !employeeId || d.employeeId === employeeId).reduce((s, d) => s + d.balance, 0);
 export function managerBalance(data: Data, managerId: string) {
   const entries = (data.managerLedger || []).filter(entry => entry.managerId === managerId);
@@ -22,7 +22,7 @@ export function managerBalance(data: Data, managerId: string) {
 export function summary(sheets: Sheet[]) {
   return sheets.reduce((a, s) => ({ sales: a.sales + salesValue(s), cash: a.cash + s.cash, momo: a.momo + s.momo, shortage: a.shortage + s.shortage, expense: a.expense + s.expense, credit: a.credit + s.credit, deposit: a.deposit + s.deposit }), { sales: 0, cash: 0, momo: 0, shortage: 0, expense: 0, credit: 0, deposit: 0 });
 }
-export const productSalesAmount = (line: Pick<ProductSalesEntry, 'sold' | 'price' | 'amount'>) => line.amount ?? line.sold * line.price;
+export const productSalesAmount = (line: Pick<ProductSalesEntry, 'sold' | 'price' | 'priceQuantity' | 'amount'>) => line.amount ?? pricedAmount(line.sold, line.price, line.priceQuantity);
 export const productCostAmount = (line: Pick<ProductSalesEntry, 'sold' | 'cost' | 'costAmount'>) => line.costAmount ?? line.sold * line.cost;
 export function prepareDailyProductTotals(data: Data, sheets: Sheet[], counts: { productId: string; sold: number; casesSold: number }[]) {
   const details = new Map<string, { sold: number; casesSold: number; amount: number; costAmount: number }>();
@@ -47,8 +47,8 @@ export function prepareDailyProductTotals(data: Data, sheets: Sheet[], counts: {
       error = `Vérifiez le nombre de casiers et de bouteilles vendus pour ${product.name}.`; break;
     }
     if (!count.sold) continue;
-    const extraAmount = extraCases * (product.casePrice || 0) + (extraSold - extraCases * product.pack) * product.price;
-    rows.push({ productId: product.id, name: product.name, sold: count.sold, casesSold: count.casesSold, price: product.price, cost: product.cost, casePrice: product.casePrice, amount: previous.amount + extraAmount, costAmount: previous.costAmount + extraSold * product.cost });
+    const extraAmount = saleAmount(product, extraSold, extraCases);
+    rows.push({ productId: product.id, name: product.name, sold: count.sold, casesSold: count.casesSold, price: product.price, priceQuantity: product.priceQuantity ?? 1, cost: product.cost, casePrice: product.casePrice, amount: previous.amount + extraAmount, costAmount: previous.costAmount + extraSold * product.cost });
   }
   const expected = sheets.reduce((sum, sheet) => sum + salesValue(sheet), 0);
   const actual = rows.reduce((sum, row) => sum + row.amount, 0);
@@ -58,7 +58,7 @@ export function prepareDailyProductTotals(data: Data, sheets: Sheet[], counts: {
 export function declaredProductSales(data: Data, from?: string, to?: string): ProductSalesEntry[] {
   const reports = (data.closures || []).filter(closure => closure.productTotals?.length && (!from || closure.date >= from) && (!to || closure.date <= to));
   const reportedDates = new Set(reports.map(closure => closure.date));
-  const detailed = activeSheets(data).filter(sheet => !reportedDates.has(sheet.date) && (!from || sheet.date >= from) && (!to || sheet.date <= to)).flatMap(sheet => sheet.lines.map(line => ({ productId: line.productId, date: sheet.date, sold: line.sold, casesSold: line.casesSold || 0, price: line.price, cost: line.cost, casePrice: line.casePrice, amount: lineAmount(line), costAmount: line.sold * line.cost })));
+  const detailed = activeSheets(data).filter(sheet => !reportedDates.has(sheet.date) && (!from || sheet.date >= from) && (!to || sheet.date <= to)).flatMap(sheet => sheet.lines.map(line => ({ productId: line.productId, date: sheet.date, sold: line.sold, casesSold: line.casesSold || 0, price: line.price, priceQuantity: line.priceQuantity ?? 1, cost: line.cost, casePrice: line.casePrice, amount: lineAmount(line), costAmount: line.sold * line.cost })));
   return [...detailed, ...reports.flatMap(closure => (closure.productTotals || []).map(row => ({ ...row, date: closure.date })))];
 }
 export function payrollPreview(data: Data, employee: Employee, month: string, bonus = 0) {
@@ -72,7 +72,7 @@ export function payrollPreview(data: Data, employee: Employee, month: string, bo
 export function allowed(profile: Profile, type: Command['type']) {
   if (profile.role === 'admin') return true;
   if (profile.role !== 'manager') return false;
-  return ['employee.create','employee.depart','sheet.create','sheet.reverse','debt.create','debt.settle','day.close','manager.deposit','manager.inventory','punishment.propose'].includes(type);
+  return ['employee.create','employee.depart','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','manager.deposit','manager.inventory','punishment.propose'].includes(type);
 }
 function ensure(test: unknown, message: string): asserts test { if (!test) throw new Error(message); }
 function integer(value: number, label: string, max = 1_000_000_000) { ensure(Number.isSafeInteger(value) && value >= 0 && value <= max, `${label} : indiquez un entier positif ou nul (maximum ${max}).`); }
@@ -96,6 +96,18 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
   const modern = data.featureVersion === 4;
   let detail = '';
   switch (command.type) {
+    case 'sheet.issue': {
+      const c=command.payload; dateValid(c.date); const e=employeeOf(data,c.employeeId);
+      ensure(e.hiredOn<=c.date&&(!e.departedOn||e.departedOn>=c.date),'Cette serveuse n’est pas en service à cette date.');
+      ensure(!data.closures.some(x=>x.date===c.date),'Cette journée est déjà clôturée.');
+      ensure(!activeSheets(data,c.date).some(s=>s.employeeId===e.id&&s.managerId===profile.id&&s.collectionStatus!=='pending'),'Le point de cette serveuse est déjà enregistré pour la journée.');
+      ensure(!data.sheets.some(s=>s.id===c.id),'Cette prise de marchandise existe déjà.');
+      integer(c.merchandiseValue,'Produits pris');ensure(c.merchandiseValue>0,'Indiquez le montant de marchandise prise.');
+      ensure(managerBalance(data,profile.id).merchandise>=c.merchandiseValue,'Le montant dépasse la valeur de marchandise confiée encore disponible au comptoir.');
+      data.sheets.push({id:c.id,date:c.date,employeeId:e.id,mode:'amount',merchandiseValue:c.merchandiseValue,managerId:profile.id,managerAssignment:'connected',collectionStatus:'pending',lines:[],cash:0,momo:0,expense:0,expenseNote:'',credit:0,client:'',clientCredits:[],deposit:0,note:'',shortage:0,shortageBasis:'amount',status:'validated',createdAt:now});
+      data.managerLedger.push({id:uid(),managerId:profile.id,date:c.date,kind:'sales',merchandiseDelta:-c.merchandiseValue,cashDelta:0,momoDelta:0,employeeDebt:0,note:`Produits pris · ${e.name}`,sheetId:c.id});
+      detail=e.name;break;
+    }
     case 'employee.create': {
       const e = command.payload; const name = e.name.trim(); ensure(Array.from(name).length >= 2 && Array.from(name).length <= 150, 'Indiquez un nom de 2 à 150 caractères.'); integer(e.salary, 'Salaire'); dateValid(e.hiredOn);
       ensure(!data.employees.some(x => x.id === e.id), 'Cette serveuse existe déjà.');
@@ -116,13 +128,14 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       const p = { ...command.payload, name: command.payload.name.trim() }; ensure(Array.from(p.name).length >= 2 && Array.from(p.name).length <= 150, 'Indiquez un nom de produit de 2 à 150 caractères.');
       ensure(!data.products.some(x => x.name.toLocaleLowerCase() === p.name.toLocaleLowerCase()), 'Ce produit existe déjà.');
       integer(p.price, 'Prix de vente'); integer(p.cost, "Prix d’achat"); integer(p.stock, 'Stock initial'); integer(p.pack, 'Conditionnement', 1000); integer(p.threshold, 'Seuil'); ensure(p.pack > 0 && p.price > 0, 'Prix et conditionnement doivent être supérieurs à zéro.');
+      p.priceQuantity ??= 1; integer(p.priceQuantity, 'Quantité du tarif', 1000); ensure(p.priceQuantity > 0, 'La quantité du tarif doit être comprise entre 1 et 1 000.');
       ensure(p.stockUnit === undefined || ['case', 'bottle'].includes(p.stockUnit), 'Unité de stock invalide.');
       if(modern){ensure(p.family==='sobebra'||p.family==='other','Famille invalide.');if(p.family==='sobebra'){integer(p.casePrice||0,'Prix casier',1_000_000_000_000);ensure((p.casePrice||0)>0,'Prix casier obligatoire.');}else{p.pack=1;p.casePrice=undefined;}p.stockUnit='bottle';data.inventoryBaselines||=[];data.inventoryBaselines.push({productId:p.id,quantity:p.stock,at:now});}
       data.products.push(p); if (p.stock) data.movements.push({ id: uid(), productId: p.id, quantity: p.stock, type: 'supply', date: today(), note: 'Inventaire initial' }); detail = p.name; break;
     }
     case 'stock.supply': {
       const p = productOf(data, command.payload.productId); const c = command.payload; integer(c.quantity, 'Quantité'); dateValid(c.date); ensure(c.quantity > 0 && c.note.trim(), 'Indiquez une quantité et le fournisseur.');
-      if(modern){integer(c.purchaseAmount??c.quantity*p.cost,'Valeur d’achat',1_000_000_000_000);ensure((c.supplier||c.note).trim().length>=2,'Fournisseur obligatoire.');data.stockReceipts||=[];data.stockReceipts.push({id:c.id||uid(),productId:p.id,date:c.date,quantity:c.quantity,purchaseAmount:c.purchaseAmount??c.quantity*p.cost,supplier:c.supplier||c.note,reference:c.reference||'',cost:p.cost,price:p.price,createdAt:now});}
+      if(modern){integer(c.purchaseAmount??c.quantity*p.cost,'Valeur d’achat',1_000_000_000_000);ensure((c.supplier||c.note).trim().length>=2,'Fournisseur obligatoire.');data.stockReceipts||=[];data.stockReceipts.push({id:c.id||uid(),productId:p.id,date:c.date,quantity:c.quantity,purchaseAmount:c.purchaseAmount??c.quantity*p.cost,supplier:c.supplier||c.note,reference:c.reference||'',cost:p.cost,price:p.price,priceQuantity:p.priceQuantity??1,createdAt:now});}
       p.stock += c.quantity; data.movements.push({ id: uid(), productId: p.id, quantity: c.quantity, type: 'supply', note: c.note, date: c.date,recordedAt:now }); detail = `${p.name} · +${c.quantity} bouteilles`; break;
     }
     case 'stock.inventory': {
@@ -137,7 +150,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       if (s.mode === 'amount') {
         integer(s.merchandiseValue || 0, 'Marchandise prise'); ensure((s.merchandiseValue || 0) > 0, 'Indiquez le montant de marchandise prise.');
         if (s.importedValue !== null && s.importedValue !== undefined) { integer(s.importedValue, 'Produits importés'); ensure(s.importedValue <= s.merchandiseValue!, 'La part importée ne peut pas dépasser la marchandise prise.'); }
-        s.managerId = profile.role === 'manager' ? profile.id : s.managerId;
+        s.managerId = s.managerAssignment === 'connected' || profile.role === 'manager' ? profile.id : s.managerId;
         ensure(s.managerId, 'Sélectionnez le compte du gérant.');
         const balance = managerBalance(data, s.managerId);
         ensure(balance.merchandise >= s.merchandiseValue!, 'Le montant dépasse la valeur de marchandise confiée encore disponible au comptoir.');
@@ -155,8 +168,8 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
         const p = productOf(data, l.productId); integer(l.received, 'Quantité reçue', 100000); integer(l.sold, 'Quantité vendue', 100000);
         ensure(l.received > 0 && l.sold <= l.received, 'La quantité vendue ne peut pas dépasser la quantité reçue.');
         ensure(l.received <= p.stock, `Stock insuffisant : ${p.name} (${p.stock} disponible).`);
-        l.price = p.price; l.cost = p.cost;
-        if(modern){integer(l.casesSold||0,'Casiers vendus');ensure((l.casesSold||0)*p.pack<=l.sold&&(p.family==='sobebra'||!l.casesSold),'Casiers vendus incohérents.');l.casePrice=p.casePrice;l.amount=(l.casesSold||0)*(p.casePrice||0)+(l.sold-(l.casesSold||0)*p.pack)*p.price;p.stock-=l.sold;}else p.stock -= l.received;
+        l.price = p.price; l.priceQuantity = p.priceQuantity ?? 1; l.cost = p.cost;
+        if(modern){integer(l.casesSold||0,'Casiers vendus');ensure((l.casesSold||0)*p.pack<=l.sold&&(p.family==='sobebra'||!l.casesSold),'Casiers vendus incohérents.');l.casePrice=p.casePrice;l.amount=saleAmount(p,l.sold,l.casesSold||0);p.stock-=l.sold;}else p.stock -= l.received;
       }
       }
       for (const key of ['cash', 'momo', 'expense', 'deposit', 'credit'] as const) integer(s[key], key);
@@ -187,6 +200,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       const s = data.sheets.find(s => s.id === command.payload.id && s.status === 'validated'); ensure(s, 'Fiche introuvable ou déjà annulée.');
       ensure(command.payload.reason.trim().length >= 5, 'Un motif détaillé est obligatoire.');
       ensure(!data.closures.some(c => c.date === s.date), 'Une journée clôturée ne peut pas être annulée.');
+      ensure(!s.collectionSheetId, 'Le point de cette prise est déjà enregistré : une régularisation est nécessaire.');
       ensure((s.mode !== 'amount'&&!modern) || profile.role === 'admin' || s.managerId === profile.id, 'Cette fiche appartient à un autre compte gérant.');
       if(modern)ensure(!data.inventories?.some(i=>i.kind==='periodic'&&!data.stockReversals?.some(r=>r.inventoryId===i.id)&&i.lines.some(l=>s.lines.some(x=>x.productId===l.productId)&&s.createdAt>l.openingAt&&s.createdAt<=i.createdAt)),'Fiche déjà rapprochée dans un inventaire : régularisation nécessaire.');
       ensure(!data.debts.some(d => d.sheetId === s.id && d.amount !== d.balance), 'Cette fiche comporte déjà un règlement. Une régularisation comptable est nécessaire.');
@@ -227,10 +241,48 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       for (const a of p.allocations) { const d = data.debts.find(d => d.id === a.debtId)!; d.balance -= a.amount; data.settlements.push({ id: uid(), debtId: d.id, amount: a.amount, date: today(), method: 'payroll', note: `Salaire ${c.month}` }); }
       data.payrolls.push({ id: uid(), employeeId: e.id, month: c.month, base: p.base, bonus: p.bonus, deductions: p.deductions, net: p.net, allocations: p.allocations, paidOn: today() }); detail = `${e.name} · ${c.month}`; break;
     }
+    case 'day.products': {
+      const c=command.payload;dateValid(c.date);
+      const closure=data.closures.find(x=>x.date===c.date);ensure(closure,'Enregistrez le point de la journée avant de compléter le rapport produits.');
+      ensure(!closure.productTotals?.length,'Le rapport produits de cette journée est déjà enregistré.');
+      const sheets=activeSheets(data,c.date);
+      ensure(profile.role==='admin'||sheets.some(s=>s.managerId===profile.id),'Cette journée appartient à un autre compte gérant.');
+      ensure(c.productTotals.length<=100&&new Set(c.productTotals.map(r=>r.productId)).size===c.productTotals.length,'Liste des produits invalide.');
+      const report=prepareDailyProductTotals(data,sheets,c.productTotals);ensure(!report.error,report.error);ensure(report.rows.length>0,'Indiquez les quantités vendues.');
+      closure.productTotals=report.rows;detail=c.date;break;
+    }
     case 'day.close': {
       const c = command.payload; dateValid(c.date); ensure(!data.closures.some(x => x.date === c.date), 'Journée déjà clôturée.');
+      const collections=c.collections||[];
+      ensure(collections.length<=100,'Limite de 100 points par journée.');
+      const collectionKeys=collections.map(row=>`${row.employeeId}:${row.managerId||profile.id}`);
+      ensure(new Set(collectionKeys).size===collections.length,'Une serveuse apparaît plusieurs fois pour le même gérant dans le point de la journée.');
+      for(const row of collections){
+        const managerId=row.managerId||profile.id;
+        ensure(profile.role==='admin'||managerId===profile.id,'Ce point appartient à un autre compte gérant.');
+        const employeeSheets=data.sheets.filter(s=>s.date===c.date&&s.employeeId===row.employeeId&&s.managerId===managerId&&s.status==='validated'&&s.collectionStatus==='pending').sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));ensure(employeeSheets.length>0,'Aucune prise de marchandise en attente pour cette serveuse.');
+        const s=employeeSheets[0];
+        for(const key of ['cash','momo','expense'] as const)integer(row[key],key);
+        ensure(!row.expense||row.expenseNote.trim().length>=3,'Justifiez les dépenses.');
+        ensure(row.clientCredits.length<=20,'Limite de 20 clients par fiche.');
+        for(const client of row.clientCredits){integer(client.amount,'Dette client');ensure(client.amount>0&&client.client.trim().length>=2&&client.client.length<=150&&client.contact.length<=80,'Identifiez chaque client à crédit et son montant dû.');}
+        const credit=row.clientCredits.reduce((sum,client)=>sum+client.amount,0);integer(credit,'Crédits clients');
+        ensure(!credit||data.settings.creditAllowed,'Les ventes à crédit sont désactivées.');if(credit)checkDebtLimit(data,s.employeeId,credit,'credit');
+        const merchandiseValue=employeeSheets.reduce((sum,item)=>sum+(item.merchandiseValue||0),0);
+        const shortage=merchandiseValue-row.cash-row.momo-row.expense-credit;ensure(shortage>=0,'Le total déclaré dépasse la marchandise prise. Corrigez les montants avant validation.');
+        Object.assign(s,{cash:row.cash,momo:row.momo,expense:row.expense,expenseNote:row.expenseNote.trim(),credit,clientCredits:row.clientCredits.map(client=>({...client,client:client.client.trim(),contact:client.contact.trim()})),client:row.clientCredits.map(c=>`${c.client.trim()}${c.contact.trim()?` · ${c.contact.trim()}`:''}`).join(' ; '),shortage});
+        for(const item of employeeSheets){item.collectionStatus='recorded';item.collectionSheetId=s.id;}
+        if(shortage)data.debts.push({id:uid(),employeeId:s.employeeId,date:c.date,kind:'shortage',amount:shortage,balance:shortage,sheetId:s.id,note:`Manquant de la fiche du ${c.date}`});
+        for(const client of row.clientCredits)data.debts.push({id:uid(),employeeId:s.employeeId,date:c.date,kind:'credit',amount:client.amount,balance:client.amount,sheetId:s.id,note:`${client.client}${client.contact?` · ${client.contact}`:''}`});
+        data.managerLedger.push({id:uid(),managerId:s.managerId!,date:c.date,kind:'collection',merchandiseDelta:0,cashDelta:s.cash,momoDelta:s.momo,employeeDebt:shortage+credit,note:`Point de la journée · ${employeeOf(data,s.employeeId).name}`,sheetId:s.id});
+      }
+      ensure(!activeSheets(data,c.date).some(s=>s.collectionStatus==='pending'&&(profile.role==='admin'||s.managerId===profile.id)),'Renseignez le point de chaque serveuse avant de clôturer la journée.');
+      // Each manager can save their point; the last completed account closes the day.
+      if(activeSheets(data,c.date).some(s=>s.collectionStatus==='pending')){ensure(!c.productTotals,'Attendez les points des autres gérants avant de valider le rapport produits.');detail=`${c.date} · point du gérant enregistré`;break;}
       const sheets = activeSheets(data, c.date); ensure(sheets.length > 0, 'Aucune fiche à clôturer.');
-      ensure(sheets.every(s => shortageValue(s) === s.shortage), 'Un écart reste à expliquer.');
+      const groups=new Map<string,Sheet[]>();
+      for(const sheet of sheets){const key=sheet.collectionSheetId||sheet.id;const group=groups.get(key)||[];group.push(sheet);groups.set(key,group);}
+      ensure([...groups.values()].every(group=>group.reduce((sum,s)=>sum+shortageValue(s)-s.shortage,0)===0),'Un écart reste à expliquer.');
       let productTotals: DailyProductTotal[] | undefined;
       if (data.dailyProductReportVersion === 1 && c.productTotals) {
         ensure(new Set(c.productTotals.map(line => line.productId)).size === c.productTotals.length, 'Un produit apparaît plusieurs fois dans le rapport journalier.');
@@ -255,7 +307,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       const p = command.payload; dateValid(p.date); ensure(p.lines.length > 0 && new Set(p.lines.map(l => l.productId)).size === p.lines.length, 'Ajoutez des produits distincts.');
       ensure(p.managerId && p.note.trim().length >= 3, 'Indiquez un gérant et une référence.');
       ensure(!data.closures.some(c => c.date === p.date), 'Journée déjà clôturée.');
-      if(modern){const lines=p.lines.map(l=>{const product=productOf(data,l.productId);integer(l.quantity,'Quantité');ensure(l.quantity>0&&l.quantity<=product.stock,'Quantité nulle ou stock insuffisant.');return {...l,price:product.price,stockUnit:'bottle' as const,pack:product.pack,casePrice:product.casePrice,amount:custodyValue(product,l.quantity)};});const total=lines.reduce((s,l)=>s+l.amount,0);integer(total,'Valeur confiée');data.managerLedger.push({id:p.id,managerId:p.managerId,date:p.date,kind:'entrust',merchandiseDelta:total,cashDelta:0,momoDelta:0,employeeDebt:0,note:p.note,lines});detail=p.note;break;}
+      if(modern){const lines=p.lines.map(l=>{const product=productOf(data,l.productId);integer(l.quantity,'Quantité');ensure(l.quantity>0&&l.quantity<=product.stock,'Quantité nulle ou stock insuffisant.');return {...l,price:product.price,priceQuantity:product.priceQuantity??1,stockUnit:'bottle' as const,pack:product.pack,casePrice:product.casePrice,amount:custodyValue(product,l.quantity)};});const total=lines.reduce((s,l)=>s+l.amount,0);integer(total,'Valeur confiée');data.managerLedger.push({id:p.id,managerId:p.managerId,date:p.date,kind:'entrust',merchandiseDelta:total,cashDelta:0,momoDelta:0,employeeDebt:0,note:p.note,lines});detail=p.note;break;}
       const lines = p.lines.map(l => { const product = productOf(data, l.productId); integer(l.quantity, 'Casiers', 100000); ensure(l.quantity > 0, 'Quantité supérieure à zéro requise.');
         const quantity = l.quantity * (product.stockUnit === 'case' ? 1 : product.pack);
         ensure(quantity <= product.stock, `Stock insuffisant : ${product.name}.`); product.stock -= quantity;
@@ -265,13 +317,13 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       data.managerLedger ||= []; data.managerLedger.push({ id: p.id, managerId: p.managerId, date: p.date, kind: 'entrust', merchandiseDelta: total, cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: p.note, lines }); detail = p.note; break;
     }
     case 'manager.deposit': {
-      const p = command.payload; dateValid(p.date); integer(p.amount, 'Dépôt'); ensure(p.amount > 0 && p.note.trim().length >= 3, 'Indiquez un montant et une référence.'); ensure(p.method === 'cash' || p.method === 'momo', 'Choisissez le mode du dépôt.'); ensure(!data.closures.some(c => c.date === p.date), 'Journée déjà clôturée.');
+      const p = command.payload; dateValid(p.date); integer(p.amount, 'Dépôt'); ensure(p.amount > 0 && p.note.trim().length >= 3, 'Indiquez un montant et une référence.'); ensure(p.method === 'cash' || p.method === 'momo', 'Choisissez le mode du dépôt.');
       const managerId = profile.role === 'manager' ? profile.id : p.managerId; const b = managerBalance(data, managerId);
       ensure(p.amount <= b[p.method], 'Le dépôt dépasse les fonds de ce mode de paiement enregistrés au comptoir.');
       data.managerLedger ||= []; data.managerLedger.push({ id: p.id, managerId, date: p.date, kind: 'deposit', merchandiseDelta: 0, cashDelta: p.method === 'cash' ? -p.amount : 0, momoDelta: p.method === 'momo' ? -p.amount : 0, employeeDebt: 0, note: p.note }); detail = p.note; break;
     }
     case 'manager.inventory': {
-      const p = command.payload; dateValid(p.date); integer(p.actual, 'Valeur comptée'); ensure(p.note.trim().length >= 3, 'Expliquez le comptage.'); ensure(!data.closures.some(c => c.date === p.date), 'Journée déjà clôturée.');
+      const p = command.payload; dateValid(p.date); integer(p.actual, 'Valeur comptée'); ensure(p.note.trim().length >= 3, 'Expliquez le comptage.');
       const managerId = profile.role === 'manager' ? profile.id : p.managerId; const expected = managerBalance(data, managerId).merchandise;
       data.managerInventories ||= []; data.managerInventories.push({ id: p.id, managerId, date: p.date, expected, actual: p.actual, gap: p.actual - expected, note: p.note }); detail = p.note; break;
     }

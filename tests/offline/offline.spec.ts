@@ -10,12 +10,13 @@ const manager: Profile = { id: '10000000-0000-4000-8000-000000000002', name: 'G�
 const password = 'offline-test-password-only';
 const emailFor = (profile: Profile) => `${profile.role}@test.example`;
 function backend(modern = false, { withoutManager = false }: { withoutManager?: boolean } = {}) {
-  let data = emptyData(); data.securityVersion = 1;
+  let data = emptyData(); data.securityVersion = 1;data.dailyCollectionVersion=1;if(!withoutManager)data.connectedManagerVersion=1;
   const profiles: Profile[] = withoutManager ? [admin] : [admin, manager];
   data.employees.push({ id: crypto.randomUUID(), name: 'Rose Test', hiredOn: today(), salary: 30000, status: 'active', phone: '', sponsor: '', color: '#ddd', restDay: 0 });
   data.products.push({ id: crypto.randomUUID(), name: 'Casier Test', category: 'Locale', pack: 1, stockUnit: 'case', stock: 100, price: 6000, cost: 4000, threshold: 2 });
   if(modern){data.featureVersion=4;data.settings.paymentDelayDays=5;data.employees[0].hiredOn='2026-01-01';Object.assign(data.products[0],{family:'sobebra',pack:24,stockUnit:'bottle',stock:240,price:800,cost:600,casePrice:19200});data.inventoryBaselines=[{productId:data.products[0].id,quantity:240,at:'2026-01-01T00:00:00.000Z'}];}
   if (!withoutManager) data = applyCommand(data, { type: 'manager.entrust', payload: { id: crypto.randomUUID(), date: today(), managerId: manager.id, note: 'Remise initiale', lines: [{ productId: data.products[0].id, quantity: 10 }] } }, admin);
+  if(!withoutManager)data.managerLedger.push({id:crypto.randomUUID(),date:today(),managerId:admin.id,kind:'entrust',merchandiseDelta:1000000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Marchandise du compte connecté'});
   const receipts = new Map<string, Command>();
   const sockets = new Map<WebSocketRoute, { topic: string; join_ref?: string }>();
   let loseNextResponse = false; let rejectNext = false;
@@ -88,15 +89,21 @@ async function ready(page: Page) {
   await page.reload();
   await expect(page.getByRole('heading', { name: /Bonjour,/ })).toBeVisible();
 }
-async function sale(page: Page) {
-  await page.getByRole('button', { name: 'Nouvelle fiche', exact: true }).click();
+async function sale(page: Page,collect=true) {
+  await page.getByRole('button', { name: 'Enregistrer une prise', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Serveuse', { exact: true }).selectOption({ label: 'Rose Test' });
-  await dialog.getByLabel('Marchandise prise / vente totale', { exact: true }).fill('60000');
-  await dialog.getByLabel('Cash remis', { exact: true }).fill('50000');
-  await dialog.getByLabel('Mobile Money remis', { exact: true }).fill('5000');
-  await dialog.getByRole('button', { name: 'Valider la fiche', exact: true }).click();
+  await dialog.getByLabel('Montant total des produits pris (FCFA)', { exact: true }).fill('60000');
+  await dialog.getByRole('button', { name: 'Enregistrer les produits pris', exact: true }).click();
   await expect(dialog).not.toBeVisible();
+  if(!collect)return;
+  await page.getByRole('button',{name:'Point de la journée',exact:true}).click();
+  const point=page.getByRole('dialog',{name:'Point de la journée',exact:true});
+  await point.getByLabel('Cash rapporté par Rose Test (FCFA)',{exact:true}).fill('50000');
+  await point.getByLabel('Mobile Money rapporté par Rose Test (FCFA)',{exact:true}).fill('5000');
+  await point.getByLabel('Rappels et justification des absences',{exact:true}).fill('Autres employés absents');
+  await point.getByRole('button',{name:'Enregistrer le point de la journée',exact:true}).click();
+  await expect(point).not.toBeVisible();
 }
 
 test('an administrator creates and selects the first manager from the empty manager account', async ({ page, context }) => {
@@ -157,7 +164,7 @@ test('works after closing and reopening offline, then synchronizes a dependent r
   const server = backend(); await server.attach(context);
   await page.goto('/'); await signIn(page); await ready(page);
   await context.setOffline(true); await sale(page);
-  await expect(page.locator('.status-banner').filter({ hasText: '1 opération(s)' })).toBeVisible();
+  await expect(page.locator('.status-banner').filter({ hasText: '2 opération(s)' })).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: 'Dettes & manquants', exact: true }).click();
   await page.getByRole('row').filter({ hasText: 'Rose Test' }).getByRole('button', { name: 'Régulariser', exact: true }).click();
   await page.getByLabel('Montant remboursé (FCFA)', { exact: true }).fill('2000');
@@ -174,14 +181,14 @@ test('works after closing and reopening offline, then synchronizes a dependent r
   const reopened = await context.newPage(); await reopened.goto('/');
   await expect(reopened.getByRole('button', { name: 'Déverrouiller hors connexion', exact: true })).toBeVisible();
   await signIn(reopened, admin, true);
-  await expect(reopened.locator('.status-banner').filter({ hasText: '3 opération(s)' })).toBeVisible();
+  await expect(reopened.locator('.status-banner').filter({ hasText: '4 opération(s)' })).toBeVisible();
   await context.setOffline(false);
   await reopened.getByRole('button', { name: 'Se reconnecter', exact: true }).click();
   const dialog = reopened.getByRole('dialog');
   await dialog.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(admin)); await dialog.getByLabel('Mot de passe', { exact: true }).fill(password);
   await dialog.getByRole('button', { name: 'Se connecter', exact: true }).click();
   await expect(reopened.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0, { timeout: 15000 });
-  expect(server.receipts.size).toBe(3); expect(server.data.sheets).toHaveLength(1);
+  expect(server.receipts.size).toBe(4); expect(server.data.sheets).toHaveLength(1);
   expect(server.data.debts[0].balance).toBe(3000);
   expect(server.data.managerLedger.find(e => e.kind === 'deposit')?.cashDelta).toBe(-10000);
 });
@@ -273,9 +280,9 @@ test('a lost response is retried once and a refusal blocks later operations visi
   await page.goto('/'); await signIn(page); await ready(page);
   server.loseResponse(); await sale(page);
   // Realtime also asks for a refresh; the persisted request is replayed automatically.
-  await expect.poll(() => server.receipts.size).toBe(1);
+  await expect.poll(() => server.receipts.size).toBe(2);
   await expect(page.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0, { timeout: 15000 });
-  expect(server.receipts.size).toBe(1); expect(server.data.sheets).toHaveLength(1);
+  expect(server.receipts.size).toBe(2); expect(server.data.sheets).toHaveLength(1);
   await context.setOffline(true);
   await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
   await page.getByRole('button', { name: 'Enregistrer un dépôt', exact: true }).click();
@@ -293,7 +300,7 @@ test('a lost response is retried once and a refusal blocks later operations visi
   await page.getByRole('button', { name: 'Vérifier', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Dépôt au promoteur');
   await expect(page.getByRole('dialog')).toContainText('Journée déjà clôturée');
-  expect(server.receipts.size).toBe(1);
+  expect(server.receipts.size).toBe(2);
   expect(server.data.managerInventories).toHaveLength(0);
   await page.getByRole('button', { name: 'Retirer cette opération refusée', exact: true }).click();
   await page.getByRole('button', { name: 'Synchroniser maintenant', exact: true }).click();
@@ -306,7 +313,7 @@ test('a refused request can be retried with its original identity after the serv
   const requests: string[] = [];
   page.on('request', request => { if (request.url().endsWith('/apply_command')) requests.push(request.postDataJSON().p_id); });
   await page.goto('/'); await signIn(page); await ready(page);
-  server.reject(); await sale(page);
+  server.reject(); await sale(page,false);
   await expect(page.locator('.error-banner')).toContainText('Journée déjà clôturée');
   await page.getByRole('button', { name: 'Vérifier', exact: true }).click();
   await page.getByRole('button', { name: 'Réessayer cette opération', exact: true }).click();
@@ -339,7 +346,7 @@ test('an old installation recovers queued work even when logout removed its cach
     database.close(); sessionStorage.clear();
   });
   await context.setOffline(false); await page.reload(); await signIn(page);
-  await expect.poll(() => server.receipts.size).toBe(2);
+  await expect.poll(() => server.receipts.size).toBe(3);
   await expect(page.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0);
   expect(server.data.sheets).toHaveLength(1);
   expect(server.data.debts[0].balance).toBe(4000);
@@ -363,16 +370,16 @@ test('two users receive updates over realtime without reloading, and the manager
     await expect(managerPage.getByRole('button', { name: 'Paramètres', exact: true })).toHaveCount(0);
     await managerPage.getByRole('navigation').getByRole('button', { name: 'Stock & inventaire', exact: true }).click();
     await expect(managerPage.getByRole('button', { name: 'Approvisionner', exact: true })).toHaveCount(0);
-    // Both devices prepare the same daily sheet while disconnected.
+    // Two managers may both record a take for the same server on the same date.
     await a.setOffline(true); await m.setOffline(true);
     await adminPage.getByRole('button', { name: 'Comptoir, accueil', exact: true }).click();
     await managerPage.getByRole('button', { name: 'Comptoir, accueil', exact: true }).click();
-    await sale(adminPage); await sale(managerPage);
+    await sale(adminPage,false); await sale(managerPage,false);
     await a.setOffline(false);
     await expect.poll(() => server.data.sheets.length).toBe(1);
     await m.setOffline(false);
-    await expect(managerPage.locator('.error-banner')).toContainText('déjà une fiche');
-    expect(server.data.sheets).toHaveLength(1);
-    await expect(managerPage.locator('.status-banner').filter({ hasText: '1 opération(s)' })).toBeVisible();
+    await expect.poll(() => server.data.sheets.length).toBe(2);
+    expect(new Set(server.data.sheets.map(s=>s.managerId)).size).toBe(2);
+    await expect(managerPage.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0);
   } finally { await a.close(); await m.close(); }
 });

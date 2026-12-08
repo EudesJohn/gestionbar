@@ -418,7 +418,8 @@ textarea.input { resize: vertical; min-height: 80px; }
 .calculation-result.has-shortage small { color: #b9a77f; }
 .calculation-result.invalid { background: #fdf0ea; color: #b47660; border-color: #f0d7ca; }
 .form-note { font-size: 10px; line-height: 1.9; color: #9cab87; margin: 14px 0; }
-.form-error { background: #fff0ed; color: #a65345; border: 1px solid #f0d4cb; padding: 13px 15px; border-radius: 7px; font-size: 12px; margin: 15px 0 0; line-height: 1.6; }
+.form-error { display: flex; align-items: center; gap: 12px; background: #fff0ed; color: #a65345; border: 1px solid #f0d4cb; padding: 13px 15px; border-radius: 7px; font-size: 12px; margin: 15px 0 0; line-height: 1.6; }
+.form-error > [role='alert'] { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .form-error-wrap { display: flex; align-items: center; gap: 8px; }
 .form-error-wrap > .form-error { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .form-error-wrap > .help-tip { flex: 0 0 auto; }
@@ -448,6 +449,16 @@ textarea.input { resize: vertical; min-height: 80px; }
 .status-banner { display: flex; align-items: center; gap: 10px; padding: 13px 17px; margin-bottom: 22px; background: #fcf5e4; border: 1px solid #eee2c4; border-radius: 7px; color: #a68a4d; font-size: 11px; }
 .status-banner button { margin-left: auto; text-decoration: underline; font-weight: 600; flex-shrink: 0; }
 .error-banner { background: #fdf1ec; color: #b77e64; border-color: #f0d7cb; }
+.error-banner { flex-wrap: wrap; }
+.error-banner-message { display: flex; align-items: center; gap: 12px; flex: 1 1 240px; min-width: 0; }
+.error-banner-message > [role='alert'] { min-width: 0; overflow-wrap: anywhere; }
+.error-banner > .help-action { margin-left: auto; }
+.queue-item .form-error-wrap { margin-bottom: 12px; }
+.point-employee { margin: 18px 0; padding: 18px; }
+.point-employee .detail-callout { margin: 12px 0 18px; }
+.point-employee .form-section-heading { margin-top: 0; }
+.toast-error { background: #753b30; border-color: #a65a4a; }
+.toast > .help-tip { background: transparent; width: auto; height: auto; }
 .update-banner { display: flex; align-items: center; gap: 16px; position: fixed; bottom: 20px; right: 20px; background: white; border: 1px solid #d8e3ce; box-shadow: 0 4px 20px #12332220; border-radius: 10px; padding: 15px; z-index: 99; font-size: 12px; }
 .search-results { margin-top: 20px; display: flex; flex-direction: column; gap: 5px; }
 .search-results button { text-align: left; padding: 13px 8px; display: flex; align-items: center; gap: 13px; color: #79925b; border-bottom: 1px solid #f0f3e8; }
@@ -490,6 +501,10 @@ textarea.input { resize: vertical; min-height: 80px; }
 .help-close { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 4px; color: #566b5c; flex: 0 0 auto; }
 .help-popover p { color: #4d6152; font-size: 13px; line-height: 1.75; margin: 0; }
 .help-popover p.help-example { padding: 10px; background: #faf3da; margin-top: 12px; border-radius: 5px; }
+.help-details { margin: 12px 0 0; }
+.help-details > div { padding-top: 10px; margin-top: 10px; border-top: 1px solid #e7e8d7; }
+.help-details dt { color: #304538; font-weight: 650; font-size: 12px; }
+.help-details dd { color: #4d6152; margin: 4px 0 0; overflow-wrap: anywhere; }
 .help-popover .help-manual-link { display: flex; align-items: center; gap: 7px; color: #225c43; min-height: 40px; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid #e7e8d7; width: 100%; text-align: left; font-size: 12px; font-weight: 600; text-decoration: none; }
 .field-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .field-heading label { flex: 1; }

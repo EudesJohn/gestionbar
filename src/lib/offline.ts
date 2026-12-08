@@ -4,8 +4,8 @@ import type { Command, Data, Debt, DebtReference, Profile, QueuedCommand } from 
 export const commandLabels: Record<Command['type'], string> = {
   'employee.create': 'Ajout de personnel', 'employee.depart': 'Fin de contrat', 'employee.salary': 'Salaire de base',
   'product.create': 'Ajout de produit', 'stock.supply': 'Approvisionnement', 'stock.inventory': 'Inventaire de la réserve',
-  'sheet.create': 'Fiche journalière', 'sheet.reverse': 'Correction de fiche', 'debt.create': 'Dette ou avance',
-  'debt.settle': 'Remboursement', 'payroll.pay': 'Paiement de salaire', 'day.close': 'Clôture de journée',
+  'sheet.create': 'Fiche journalière', 'sheet.issue': 'Produits pris par une serveuse', 'sheet.reverse': 'Correction de fiche', 'debt.create': 'Dette ou avance',
+  'debt.settle': 'Remboursement', 'payroll.pay': 'Paiement de salaire', 'day.close': 'Point de la journée', 'day.products': 'Rapport quotidien des produits',
   'settings.update': 'Paramètres du bar', 'profile.role': 'Droits d’accès', 'manager.entrust': 'Marchandise confiée',
   'manager.deposit': 'Dépôt au promoteur', 'manager.inventory': 'Inventaire du comptoir', 'manager.reverse': 'Correction du compte',
   'product.update':'Modification de produit','inventory.record':'Comptage physique',

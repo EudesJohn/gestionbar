@@ -1,5 +1,5 @@
 import type { Command, Data, PayPeriod, PayslipSnapshot, Profile } from '../types';
-import { calculatePeriod, effectiveNet, inventoryPreview, newPayPeriod, nextPayMonth, paidAmount } from './business';
+import { calculatePeriod, effectiveNet, inventoryPreview, lineAmount, newPayPeriod, nextPayMonth, paidAmount } from './business';
 import { today } from './format';
 
 const assert: (condition:unknown,message:string)=>asserts condition = (condition,message)=>{if(!condition)throw new Error(message);};
@@ -10,7 +10,7 @@ export function savePayslip(data:Data,p:PayPeriod,profile:Profile,uid:()=>string
   const payments=(data.salaryPayments||[]).filter(s=>s.periodId===p.id);const paid=paidAmount(data,p),net=effectiveNet(data,p);
   const sheets=data.sheets.filter(s=>s.employeeId===p.employeeId&&s.status==='validated'&&s.date>=p.startsOn&&s.date<=p.endsOn);
   const snapshot:PayslipSnapshot={organization:{barName:data.settings.barName,location:data.settings.location},employee:structuredClone({...employee,salary:p.monthlySalary}),period:structuredClone(p),effectiveNet:net,paid,remaining:Math.max(0,net-paid),actualPaidOn:payments.map(s=>s.date).sort().at(-1),payments:structuredClone(payments),
-    sales:sheets.reduce((s,a)=>s+(a.mode==='amount'?a.merchandiseValue||0:a.lines.reduce((v,l)=>v+(l.amount??l.sold*l.price),0)),0),cash:sheets.reduce((s,a)=>s+a.cash,0),momo:sheets.reduce((s,a)=>s+a.momo,0),
+    sales:sheets.reduce((s,a)=>s+(a.mode==='amount'?a.merchandiseValue||0:a.lines.reduce((v,l)=>v+lineAmount(l),0)),0),cash:sheets.reduce((s,a)=>s+a.cash,0),momo:sheets.reduce((s,a)=>s+a.momo,0),
     debts:structuredClone(data.debts.filter(d=>d.employeeId===p.employeeId&&d.balance>0)),
     paidHistory:[...data.payrolls.filter(x=>x.employeeId===p.employeeId).map(x=>({period:x.month,amount:x.net,date:x.paidOn})),...(data.payPeriods||[]).filter(x=>x.id!==p.id&&x.employeeId===p.employeeId&&paidAmount(data,x)>0).map(x=>({period:x.month,amount:paidAmount(data,x),date:(data.salaryPayments||[]).filter(a=>a.periodId===x.id).map(a=>a.date).sort().at(-1)!}))],
     corrections:structuredClone((data.payCorrections||[]).filter(c=>c.periodId===p.id)),adjustmentDetails:structuredClone((data.payAdjustments||[]).filter(a=>p.adjustmentIds.includes(a.id))),punishments:structuredClone((data.punishments||[]).filter(u=>u.employeeId===p.employeeId&&u.status==='validated'&&(u.month===p.month||(u.kind==='suspension'&&u.startsOn!<=p.endsOn&&u.endsOn!>=p.startsOn))))};
@@ -29,6 +29,7 @@ export function applyFeatureCommand(data:Data,c:Command,profile:Profile,uid:()=>
   switch(c.type){
     case 'product.update':{
       const p=data.products.find(p=>p.id===c.payload.id);assert(p,'Produit introuvable.');const x={...c.payload,name:c.payload.name.trim()};nat(x.price);nat(x.cost);nat(x.pack,1000);nat(x.threshold);assert(Array.from(x.name).length>=2&&Array.from(x.name).length<=150,'Indiquez un nom de produit de 2 à 150 caractères.');assert(x.price>0&&x.pack>0,'Prix et conditionnement obligatoires.');assert(!data.products.some(q=>q.id!==p.id&&q.name.toLowerCase()===x.name.toLowerCase()),'Ce produit existe déjà.');
+      x.priceQuantity ??= p.priceQuantity ?? 1; nat(x.priceQuantity,1000);assert(x.priceQuantity>0,'La quantité du tarif doit être comprise entre 1 et 1 000.');
       assert(x.family==='sobebra'||x.family==='other','Famille invalide.');if(x.family==='sobebra'){nat(x.casePrice||0,1_000_000_000_000);assert((x.casePrice||0)>0,'Prix casier obligatoire.');}
       Object.assign(p,{...x,stock:p.stock,stockUnit:'bottle',pack:x.family==='other'?1:x.pack,casePrice:x.family==='other'?undefined:x.casePrice});return true;
     }

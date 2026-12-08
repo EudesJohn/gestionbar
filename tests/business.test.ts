@@ -1,7 +1,7 @@
 import { describe,expect,it } from 'vitest';
 import { applyCommand } from '../src/lib/domain';
 import { emptyData,createDemoData } from '../src/lib/seed';
-import { bottles,quantityLabel,calculatePeriod,newPayPeriod,paidAmount,periodState } from '../src/lib/business';
+import { bottles,quantityLabel,calculatePeriod,newPayPeriod,paidAmount,periodState,pricedAmount,stockValue,custodyValue } from '../src/lib/business';
 import { remainingValue } from '../src/lib/domain';
 import { projectPending } from '../src/lib/offline';
 import { today,uid } from '../src/lib/format';
@@ -9,6 +9,46 @@ import type { Data,Profile,QueuedCommand } from '../src/types';
 const admin:Profile={id:'admin',name:'Admin',role:'admin'};const manager:Profile={id:'manager',name:'Gérant',role:'manager'};
 function fixture():Data{const d=emptyData();d.featureVersion=4;d.settings.paymentDelayDays=5;d.employees.push({id:'e',name:'Grâce Adjovi',phone:'',sponsor:'',hiredOn:'2026-01-01',salary:30000,status:'active',restDay:0,color:'#ddd'});d.products.push({id:'p',name:'Beaufort',family:'sobebra',category:'Locale',pack:24,stock:240,cost:600,price:800,casePrice:18000,threshold:24,stockUnit:'bottle'});d.inventoryBaselines=[{productId:'p',quantity:240,at:'2026-01-01T00:00:00.000Z'}];return d;}
 describe('offline previews for bottles, punishments and delayed payroll',()=>{
+  it('records repeat product takes and reconciles one combined daily total per server',()=>{
+    let d=fixture();d.managerLedger.push({id:uid(),managerId:admin.id,date:today(),kind:'entrust',merchandiseDelta:10000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Marchandise du comptoir'});
+    d=applyCommand(d,{type:'sheet.issue',payload:{id:'take-one',date:today(),employeeId:'e',merchandiseValue:1000}},admin);
+    d=applyCommand(d,{type:'sheet.issue',payload:{id:'take-two',date:today(),employeeId:'e',merchandiseValue:2000}},admin);
+    expect(d.sheets.map(s=>s.merchandiseValue)).toEqual([1000,2000]);
+    d=applyCommand(d,{type:'day.close',payload:{date:today(),note:'',collections:[{employeeId:'e',cash:2000,momo:500,expense:0,expenseNote:'',clientCredits:[]}]}},admin);
+    expect(d.sheets.map(s=>s.collectionStatus)).toEqual(['recorded','recorded']);
+    expect(d.sheets.reduce((sum,s)=>sum+s.cash,0)).toBe(2000);
+    expect(d.sheets.reduce((sum,s)=>sum+s.momo,0)).toBe(500);
+    expect(d.sheets.reduce((sum,s)=>sum+s.shortage,0)).toBe(500);
+    expect(d.debts.find(debt=>debt.kind==='shortage')?.amount).toBe(500);
+    expect(d.managerLedger.filter(entry=>entry.kind==='sales')).toHaveLength(2);
+    expect(d.managerLedger.filter(entry=>entry.kind==='collection')).toHaveLength(1);
+  });
+  it('keeps 1000 for three bottles exact, rounds only final totals and freezes saved tariffs', () => {
+    const source=fixture();source.products[0]={...source.products[0],price:1000,priceQuantity:3,casePrice:8000};
+    expect(pricedAmount(3,1000,3)).toBe(1000);expect(pricedAmount(6,1000,3)).toBe(2000);expect(pricedAmount(1,1000,3)).toBe(333);expect(pricedAmount(2,1000,3)).toBe(667);expect(pricedAmount(1000000000,1000000000,1000)).toBe(1000000000000000);
+    expect(stockValue(source.products[0],6)).toBe(2000);expect(custodyValue(source.products[0],27)).toBe(9000);
+    let data=applyCommand(source,{type:'stock.supply',payload:{productId:'p',quantity:6,date:today(),note:'Fournisseur lot',supplier:'Fournisseur'}},admin);
+    data=applyCommand(data,{type:'inventory.record',payload:{id:uid(),date:today(),kind:'periodic',note:'Comptage du lot',lines:[{productId:'p',actual:240}]}},admin);
+    const receipt=structuredClone(data.stockReceipts![0]),inventory=structuredClone(data.inventories![0]);
+    data=applyCommand(data,{type:'product.update',payload:{...data.products[0],price:2000,priceQuantity:1}},admin);
+    expect(receipt.priceQuantity).toBe(3);expect(inventory.lines[0].priceQuantity).toBe(3);expect(data.stockReceipts![0]).toEqual(receipt);expect(data.inventories![0]).toEqual(inventory);
+  });
+  it('saves separate manager points and only closes the whole day after the last pending account',()=>{
+    let d=fixture();for(const managerId of [admin.id,manager.id])d.managerLedger.push({id:uid(),managerId,date:today(),kind:'entrust',merchandiseDelta:10000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Remise'});
+    d=applyCommand(d,{type:'sheet.issue',payload:{id:'take-admin',date:today(),employeeId:'e',merchandiseValue:1000}},admin);
+    d=applyCommand(d,{type:'sheet.issue',payload:{id:'take-manager',date:today(),employeeId:'e',merchandiseValue:2000}},manager);
+    expect(()=>applyCommand(d,{type:'day.close',payload:{date:today(),note:'',collections:[{employeeId:'e',managerId:admin.id,cash:1000,momo:0,expense:0,expenseNote:'',clientCredits:[]}]}},manager)).toThrow('autre compte');
+    d=applyCommand(d,{type:'day.close',payload:{date:today(),note:'',collections:[{employeeId:'e',cash:1500,momo:0,expense:200,expenseNote:'Transport justifié',clientCredits:[{client:'Client Koffi',contact:'97000000',amount:200}]}]}},manager);
+    expect(d.closures).toHaveLength(0);expect(d.sheets.find(s=>s.id==='take-manager')).toMatchObject({shortage:100,credit:200});
+    expect(()=>applyCommand(d,{type:'sheet.issue',payload:{id:uid(),date:today(),employeeId:'e',merchandiseValue:500}},manager)).toThrow('déjà enregistré');
+    d=applyCommand(d,{type:'day.close',payload:{date:today(),note:'',collections:[{employeeId:'e',cash:1000,momo:0,expense:0,expenseNote:'',clientCredits:[]}]}},admin);
+    expect(d.closures).toHaveLength(1);expect(d.managerLedger.filter(l=>l.kind==='collection').map(l=>l.managerId).sort()).toEqual([admin.id,manager.id].sort());
+  });
+  it('uses the connected person for new sheets even if another manager id is supplied', () => {
+    const source=fixture();source.managerLedger.push({id:uid(),managerId:admin.id,date:today(),kind:'entrust',merchandiseDelta:10000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Comptoir personnel'});
+    const data=applyCommand(source,{type:'sheet.create',payload:{id:uid(),mode:'amount',managerAssignment:'connected',managerId:manager.id,date:today(),employeeId:'e',merchandiseValue:1000,lines:[],cash:1000,momo:0,expense:0,expenseNote:'',deposit:0,credit:0,client:'',clientCredits:[],note:'',shortage:0,status:'validated',createdAt:''}},admin);
+    expect(data.sheets[0].managerId).toBe(admin.id);expect(data.managerLedger.at(-1)?.managerId).toBe(admin.id);
+  });
   it('freezes case prices in custody history when the catalogue changes later', () => {
     const source = fixture();
     let data = applyCommand(source, { type: 'manager.entrust', payload: { id: uid(), managerId: manager.id, date: today(), note: 'Remise avec tarif casier', lines: [{ productId: 'p', quantity: 27 }] } }, admin);

@@ -12,24 +12,27 @@ export function SheetDetail({ id, close, notify }: { id: string; close: () => vo
   const [reverse, setReverse] = useState(false); const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const amount = sheet.mode === 'amount';
+  const pointSheets = sheet.collectionSheetId ? data.sheets.filter(s => s.status === 'validated' && s.collectionSheetId === sheet.collectionSheetId) : [sheet];
+  const pointSheet = data.sheets.find(s => s.id === sheet.collectionSheetId) || sheet;
   const managerName = profiles.find(p => p.id === sheet.managerId)?.name || (profile && profile.id === sheet.managerId ? profile.name : 'Gérant rattaché à cette fiche');
   const closed = data.closures.some(c => c.date === sheet.date);
-  const local = pending.some(item => item.command.type === 'sheet.create' && item.command.payload.id === id);
-  const canCorrect = sheet.status === 'validated' && !closed && (profile?.role === 'admin' || (profile?.role === 'manager' && (!amount || sheet.managerId === profile.id)));
+  const local = pending.some(item => (item.command.type === 'sheet.create' || item.command.type === 'sheet.issue') && item.command.payload.id === id);
+  const canCorrect = sheet.status === 'validated' && !closed && !sheet.collectionSheetId && (profile?.role === 'admin' || (profile?.role === 'manager' && (!amount || sheet.managerId === profile.id)));
   return <Modal title={`Fiche de ${employee.name}`} description={dateLabel(sheet.date)} onClose={() => !busy && close()} wide>
     <div className="modal-body">
       <div className="detail-top"><Avatar name={employee.name} color={employee.color} /><span><strong>{employee.name}</strong><small>{sheet.note || 'Fiche journalière individuelle'}</small></span><Badge tone={local ? 'orange' : sheet.status === 'validated' ? 'green' : 'gray'}>{local ? 'En attente de synchronisation' : sheet.status === 'validated' ? 'Validée' : 'Annulée'}</Badge></div>
       {amount ? <>
         <div className="detail-callout"><span>Marchandise prise / vente totale déclarée</span><strong>{fcfa(sheet.merchandiseValue || 0)}</strong><p>Compte du gérant : {managerName}</p></div>
-        <p className="form-note">Fiche saisie en montant global. Les quantités vendues par boisson sont renseignées dans le rapport général de la journée, sans être attribuées individuellement à chaque serveuse.</p>
+        <p className="form-note">Prise de marchandise enregistrée pour cette serveuse. {sheet.collectionStatus==='pending'?'Les prises de la journée seront additionnées et les montants rapportés saisis dans le point de la journée.':'Le cash, le Mobile Money, les dépenses, les crédits et le manquant correspondent au point enregistré en fin de journée.'}</p>
       </> : <>
         <Badge tone="gray">{sheet.lines.some(l=>l.amount!=null)?'Fiche détaillée par produit':'Ancienne fiche détaillée par produit'}</Badge>
         <div className="table-scroll"><table><thead><tr><th>Produit</th><th className="numeric">Reçu</th><th className="numeric">Vendu</th><th className="numeric">Reste</th><th className="numeric">Ventes</th></tr></thead><tbody>{sheet.lines.map(l => <tr key={l.productId}><td>{data.products.find(p => p.id === l.productId)?.name}</td><td className="numeric">{l.received}</td><td className="numeric">{l.sold}</td><td className="numeric">{l.received - l.sold}</td><td className="numeric">{fcfa(lineAmount(l))}</td></tr>)}</tbody></table></div>
         <div className="mini-totals"><span>Marchandise reçue<strong>{fcfa(receivedValue(sheet))}</strong></span><span>Ventes déclarées<strong>{fcfa(salesValue(sheet))}</strong></span><span>Reste déclaré<strong>{fcfa(remainingValue(sheet))}</strong></span></div>
       </>}
-      <div className="mini-totals"><span>Cash remis<strong>{fcfa(sheet.cash)}</strong></span><span>Momo remis<strong>{fcfa(sheet.momo)}</strong></span><span>Total effectivement remis<strong>{fcfa(sheet.cash + sheet.momo)}</strong></span></div>
-      <div className="payroll-breakdown"><span>Dépenses : {sheet.expenseNote || 'Aucune'}<strong>{fcfa(sheet.expense)}</strong></span><span>Crédits clients à la validation<strong>{fcfa(sheet.credit)}</strong></span><span>Manquant imputé à la serveuse<strong className="orange-text">{fcfa(sheet.shortage)}</strong></span>{!amount && <span>Dépôt historique (inclus dans les encaissements)<strong>{fcfa(sheet.deposit)}</strong></span>}</div>
-      {!!sheet.clientCredits?.length && <div className="table-scroll"><table><thead><tr><th>Client</th><th>Contact</th><th className="numeric">Montant initial dû</th></tr></thead><tbody>{sheet.clientCredits.map((client, i) => <tr key={i}><td>{client.client}</td><td>{client.contact || 'Non renseigné'}</td><td className="numeric">{fcfa(client.amount)}</td></tr>)}</tbody></table></div>}
+      {pointSheets.length>1&&<div className="detail-callout"><span>Point commun à {pointSheets.length} prises de cette serveuse</span><strong>{fcfa(pointSheets.reduce((n,s)=>n+receivedValue(s),0))}</strong><p>Les montants ci-dessous couvrent toutes ces prises et sont comptés une seule fois dans les rapports.</p></div>}
+      <div className="mini-totals"><span>Cash remis<strong>{fcfa(pointSheet.cash)}</strong></span><span>Momo remis<strong>{fcfa(pointSheet.momo)}</strong></span><span>Total effectivement remis<strong>{fcfa(pointSheet.cash + pointSheet.momo)}</strong></span></div>
+      <div className="payroll-breakdown"><span>Dépenses : {pointSheet.expenseNote || 'Aucune'}<strong>{fcfa(pointSheet.expense)}</strong></span><span>Crédits clients à la validation<strong>{fcfa(pointSheet.credit)}</strong></span><span>Manquant imputé à la serveuse<strong className="orange-text">{fcfa(pointSheet.shortage)}</strong></span>{!amount && <span>Dépôt historique (inclus dans les encaissements)<strong>{fcfa(sheet.deposit)}</strong></span>}</div>
+      {!!pointSheet.clientCredits?.length && <div className="table-scroll"><table><thead><tr><th>Client</th><th>Contact</th><th className="numeric">Montant initial dû</th></tr></thead><tbody>{pointSheet.clientCredits.map((client, i) => <tr key={i}><td>{client.client}</td><td>{client.contact || 'Non renseigné'}</td><td className="numeric">{fcfa(client.amount)}</td></tr>)}</tbody></table></div>}
       {!amount && sheet.client && <p>Client : {sheet.client}</p>}
       <p className="form-note">Les montants ci-dessus sont ceux de la validation. Consultez « Dettes & manquants » pour les soldes après remboursements. {amount && 'Les dépôts au promoteur sont suivis dans « Compte du gérant ».'}</p>
       {closed && <p className="form-note">Journée clôturée : cette fiche est verrouillée.</p>}

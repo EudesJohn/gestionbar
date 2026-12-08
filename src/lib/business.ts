@@ -1,5 +1,5 @@
 import type { Data, Employee, InventoryLine, PayPeriod, Product, SaleLine } from '../types';
-import { shiftDate, today } from './format';
+import { fcfa, shiftDate, today } from './format';
 
 export const familyLabels = { sobebra: 'Sobebra', other: 'Autres produits' };
 export const familyOf = (p: Product) => p.family || 'other';
@@ -9,16 +9,27 @@ export function bottles(cases: number, loose: number, pack = 24) {
 }
 export const quantityLabel = (p: Product, quantity = p.stock) => familyOf(p) === 'sobebra'
   ? `${Math.floor(quantity / p.pack)} casiers ${quantity % p.pack} bouteilles` : `${quantity} unités`;
-export const lineAmount = (l: Pick<SaleLine, 'amount' | 'sold' | 'price'>) => l.amount ?? l.sold * l.price;
-export const stockValue = (p: Product, quantity = p.stock) => quantity * p.price;
+// Store the whole price and its quantity, never a rounded unit price.
+// Round only the final amount of a product line, using integer arithmetic.
+export function pricedAmount(quantity: number, price: number, priceQuantity = 1): number {
+  if (![quantity, price, priceQuantity].every(Number.isSafeInteger) || quantity < 0 || price < 0 || priceQuantity < 1 || priceQuantity > 1000) throw new Error('Prix ou quantité du tarif invalide.');
+  const denominator = BigInt(priceQuantity);
+  const amount = Number((BigInt(quantity) * BigInt(price) * 2n + denominator) / (denominator * 2n));
+  if (!Number.isSafeInteger(amount)) throw new Error('La valeur calculée dépasse le maximum autorisé.');
+  return amount;
+}
+export const priceLabel = (p: { price: number; priceQuantity?: number }) => `${fcfa(p.price)} pour ${p.priceQuantity ?? 1} ${(p.priceQuantity ?? 1) === 1 ? 'bouteille / unité' : 'bouteilles / unités'}`;
+export const lineAmount = (l: Pick<SaleLine, 'amount' | 'sold' | 'price' | 'priceQuantity'>) => l.amount ?? pricedAmount(l.sold, l.price, l.priceQuantity);
+export const stockValue = (p: Product, quantity = p.stock) => pricedAmount(quantity, p.price, p.priceQuantity);
+export const saleAmount = (p: Product, sold: number, casesSold = 0) => casesSold * (p.casePrice || 0) + pricedAmount(sold - casesSold * p.pack, p.price, p.priceQuantity);
 export const custodyValue = (p: Product, quantity: number) => familyOf(p) === 'sobebra'
-  ? Math.floor(quantity / p.pack) * (p.casePrice || p.price * p.pack) + (quantity % p.pack) * p.price : quantity * p.price;
+  ? Math.floor(quantity / p.pack) * (p.casePrice || stockValue(p, p.pack)) + stockValue(p, quantity % p.pack) : stockValue(p, quantity);
 export function inventoryPreview(data: Data, p: Product, counted: number): InventoryLine {
   const baseline = data.inventoryBaselines?.find(b => b.productId === p.id) || { quantity: p.stock, at: new Date().toISOString() };
   const supplies = data.movements.filter(m => m.productId === p.id && m.type === 'supply' && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + m.quantity, 0);
   const declared = data.sheets.filter(s => s.status === 'validated' && s.createdAt > baseline.at).reduce((n, s) => n + s.lines.filter(l => l.productId === p.id).reduce((v, l) => v + l.sold, 0), 0);
   const sold = baseline.quantity + supplies - counted;
-  return { productId: p.id, opening: baseline.quantity, supplies, counted, sold, declared, gap: sold - declared, cost: p.cost, price: p.price, openingAt: baseline.at };
+  return { productId: p.id, opening: baseline.quantity, supplies, counted, sold, declared, gap: sold - declared, cost: p.cost, price: p.price, priceQuantity: p.priceQuantity ?? 1, openingAt: baseline.at };
 }
 export function monthBounds(month: string) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mois invalide.');

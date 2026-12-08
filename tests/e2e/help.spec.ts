@@ -2,10 +2,10 @@ import { expect, test } from '@playwright/test';
 
 test('context help explains a validation without submitting and links to the right manual chapter', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Nouvelle fiche', exact: true }).click();
+  await page.getByRole('button', { name: 'Enregistrer une prise', exact: true }).click();
   const form = page.getByRole('dialog', { name: 'Nouvelle fiche journalière', exact: true });
-  await form.getByRole('button', { name: 'Aide : Valider la fiche', exact: true }).click();
-  const explanation = page.getByRole('dialog', { name: 'Explication : Valider la fiche', exact: true });
+  await form.getByRole('button', { name: 'Aide : Enregistrer les produits pris', exact: true }).click();
+  const explanation = page.getByRole('dialog', { name: 'Explication : Enregistrer les produits pris', exact: true });
   await expect(explanation).toBeVisible();
   await expect(explanation).toContainText('dettes');
   await expect(form).toBeVisible();
@@ -15,11 +15,11 @@ test('context help explains a validation without submitting and links to the rig
   await expect(manual.getByRole('heading', { name: 'Fiche du jour, ventes et manquants', exact: true })).toBeVisible();
   await manual.getByRole('button', { name: 'Fermer', exact: true }).click();
   await expect(form).toBeVisible();
-  await form.getByRole('button', { name: 'Aide : Cash remis', exact: true }).focus();
+  await form.getByRole('button', { name: 'Aide : Montant total des produits pris (FCFA)', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog', { name: 'Explication : Cash remis', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Explication : Montant total des produits pris (FCFA)', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: 'Explication : Cash remis', exact: true })).not.toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Explication : Montant total des produits pris (FCFA)', exact: true })).not.toBeVisible();
   await expect(form).toBeVisible();
 });
 
@@ -91,6 +91,12 @@ test('an oversized personnel name stays in the form and never blocks a subsequen
   await name.fill('É'.repeat(156));
   await form.getByRole('button', { name: 'Enregistrer', exact: true }).click();
   await expect(form.getByRole('alert')).toContainText('150 caractères');
+  await form.getByRole('button', { name: 'Aide : Cause du message et correction', exact: true }).click();
+  const errorHelp = page.getByRole('dialog', { name: 'Explication : Cause du message et correction', exact: true });
+  await expect(errorHelp).toContainText('Nom et prénoms');
+  await expect(errorHelp).toContainText('Message exact');
+  await expect(errorHelp).toContainText('Raccourcissez');
+  await errorHelp.getByRole('button', { name: 'Fermer l’aide', exact: true }).click();
   await expect(form).toBeVisible();
   await expect(page.locator('.toast')).toHaveCount(0);
   await form.getByRole('button', { name: 'Aide : Parrain / personne de référence', exact: true }).click();

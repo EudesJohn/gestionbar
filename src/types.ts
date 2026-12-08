@@ -11,10 +11,10 @@ export interface Product {
   id: string; name: string; category: 'Locale' | 'Importée' | 'Sans alcool' | 'Autre';
   pack: number; cost: number; price: number; threshold: number; stock: number;
   stockUnit?: 'case' | 'bottle';
-  family?: 'sobebra' | 'other'; casePrice?: number;
+  family?: 'sobebra' | 'other'; casePrice?: number; priceQuantity?: number;
 }
 export interface ClientCredit { client: string; contact: string; amount: number }
-export interface SaleLine { productId: string; received: number; sold: number; price: number; cost: number; casesSold?: number; casePrice?: number; amount?: number }
+export interface SaleLine { productId: string; received: number; sold: number; price: number; priceQuantity?: number; cost: number; casesSold?: number; casePrice?: number; amount?: number }
 export interface Sheet {
   id: string; date: string; employeeId: string; lines: SaleLine[];
   cash: number; momo: number; expense: number; expenseNote: string; deposit: number;
@@ -23,6 +23,9 @@ export interface Sheet {
   shortageBasis?: 'sold' | 'received' | 'amount';
   mode?: 'amount' | 'products'; merchandiseValue?: number; importedValue?: number | null;
   managerId?: string; clientCredits?: ClientCredit[];
+  managerAssignment?: 'connected';
+  collectionStatus?: 'pending' | 'recorded';
+  collectionSheetId?: string;
 }
 export interface Debt {
   id: string; employeeId: string; date: string; kind: DebtKind;
@@ -38,12 +41,12 @@ export interface Payroll {
   deductions: number; net: number; paidOn: string; allocations: { debtId: string; amount: number }[];
 }
 export interface Audit { id: string; date: string; actor: string; action: string; detail: string }
-export interface ProductSalesEntry { productId: string; date?: string; sold: number; casesSold?: number; price: number; cost: number; casePrice?: number | null; amount: number; costAmount?: number }
+export interface ProductSalesEntry { productId: string; name?: string; date?: string; sold: number; casesSold?: number; price: number; priceQuantity?: number; cost: number; casePrice?: number | null; amount: number; costAmount?: number }
 export interface DailyProductTotal extends ProductSalesEntry { name: string }
 export interface Closure { id: string; date: string; closedAt: string; note: string; productTotals?: DailyProductTotal[] }
-export interface CustodyLine { productId: string; quantity: number; price: number; stockUnit: 'case' | 'bottle'; pack?: number; casePrice?: number | null; amount?: number }
+export interface CustodyLine { productId: string; quantity: number; price: number; priceQuantity?: number; stockUnit: 'case' | 'bottle'; pack?: number; casePrice?: number | null; amount?: number }
 export interface ManagerEntry {
-  id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'deposit' | 'repayment' | 'reversal';
+  id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'collection' | 'deposit' | 'repayment' | 'reversal';
   merchandiseDelta: number; cashDelta: number; momoDelta: number; employeeDebt: number;
   note: string; sheetId?: string; reversalOf?: string; lines?: CustodyLine[];
 }
@@ -53,8 +56,8 @@ export interface Settings {
   advanceLimit: number; deductionCap: number; closingTime: string; creditAllowed: boolean;
   paymentDelayDays?: number;
 }
-export interface StockReceipt { id: string; productId: string; date: string; quantity: number; purchaseAmount: number; supplier: string; reference: string; cost: number; price: number; createdAt: string }
-export interface InventoryLine { productId: string; opening: number; supplies: number; counted: number; sold: number; declared: number; gap: number; cost: number; price: number; openingAt: string;previousStock?:number;baselineQuantity?:number }
+export interface StockReceipt { id: string; productId: string; date: string; quantity: number; purchaseAmount: number; supplier: string; reference: string; cost: number; price: number; priceQuantity?: number; createdAt: string }
+export interface InventoryLine { productId: string; opening: number; supplies: number; counted: number; sold: number; declared: number; gap: number; cost: number; price: number; priceQuantity?: number; openingAt: string;previousStock?:number;baselineQuantity?:number }
 export interface Inventory { id: string; date: string; kind: 'initial' | 'periodic'; note: string; createdAt: string; lines: InventoryLine[] }
 export interface InventoryBaseline { productId: string; quantity: number; at: string }
 export interface Punishment { id: string; employeeId: string; date: string; kind: 'warning' | 'fine' | 'suspension'; reason: string; amount: number; month: string; startsOn?: string; endsOn?: string; status: 'proposed' | 'validated' | 'cancelled'; author: string; createdAt: string; validatedBy?: string; validatedAt?: string; cancellationReason?: string; cancelledBy?: string; cancelledAt?: string; debtId?: string }
@@ -74,6 +77,9 @@ export interface Data {
   calculationVersion?: number;
   featureVersion?: number;
   dailyProductReportVersion?: number;
+  pricingVersion?: number;
+  connectedManagerVersion?: number;
+  dailyCollectionVersion?: number;
   employees: Employee[]; products: Product[]; sheets: Sheet[]; debts: Debt[];
   settlements: Settlement[]; movements: Movement[]; payrolls: Payroll[];
   audit: Audit[]; closures: Closure[]; settings: Settings;
@@ -85,6 +91,7 @@ export interface Data {
   debtRecoveries?:DebtRecovery[];
 }
 export type Command =
+  | { type: 'sheet.issue'; payload: { id: string; date: string; employeeId: string; merchandiseValue: number } }
   | { type: 'employee.create'; payload: Employee }
   | { type: 'employee.depart'; payload: { id: string; date: string; reason: string } }
   | { type: 'employee.salary'; payload: { id: string; salary: number } }
@@ -108,7 +115,8 @@ export type Command =
   | { type: 'debt.create'; payload: Debt }
   | { type: 'debt.settle'; payload: { id: string; amount: number; method: 'cash' | 'momo'; note: string; date: string } }
   | { type: 'payroll.pay'; payload: { employeeId: string; month: string; bonus: number } }
-  | { type: 'day.close'; payload: { date: string; note: string; productTotals?: { productId: string; sold: number; casesSold: number }[] } }
+  | { type: 'day.close'; payload: { date: string; note: string; productTotals?: { productId: string; sold: number; casesSold: number }[]; collections?: SheetCollection[] } }
+  | { type: 'day.products'; payload: { date: string; productTotals: { productId: string; sold: number; casesSold: number }[] } }
   | { type: 'settings.update'; payload: Settings }
   | { type: 'profile.role'; payload: { id: string; role: Role } }
   | CustodyCommand;
@@ -118,6 +126,7 @@ export type CustodyCommand =
   | { type: 'manager.inventory'; payload: { id: string; managerId: string; date: string; actual: number; note: string } }
   | { type: 'manager.reverse'; payload: { id: string; reason: string } };
 export interface DebtReference { sheetId: string;punishmentId?:string; kind: DebtKind; amount: number; note: string; index: number }
+export interface SheetCollection { employeeId: string; managerId?: string; cash: number; momo: number; expense: number; expenseNote: string; clientCredits: ClientCredit[] }
 export interface QueuedCommand {
   id: string; command: Command; createdAt: string; error?: string;
   debtReference?: DebtReference;

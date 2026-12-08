@@ -54,7 +54,11 @@ const stages = [
     file: '202612090014_daily_product_totals.sql',
     installed: [column('day_closures', 'product_totals'), routine('prepare_daily_product_totals(date,jsonb)'), routine('apply_command_before_014(uuid,jsonb)'), routine('get_snapshot_before_014()')],
   },
-  { file: '202612090015_daily_product_totals_fix.sql' },
+  // Once 018 wraps get_snapshot, rerunning 015 would replace that public wrapper.
+  { file: '202612090015_daily_product_totals_fix.sql', installed: [routine('get_snapshot_pre_018()')] },
+  { file: '202612100016_product_lot_prices.sql' },
+  { file: '202612100017_connected_sheet_manager.sql' },
+  { file: '202612100018_daily_collection_and_repeat_issues.sql', installed: [column('daily_sheets','collection_status'),column('daily_sheets','collection_sheet_id'),routine('apply_command_pre_018(uuid,jsonb)'),routine('get_snapshot_pre_018()')] },
 ];
 
 function migrationBody(sql, name) {
@@ -65,7 +69,7 @@ function migrationBody(sql, name) {
 }
 
 export async function buildSqlRelease() {
-  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 015.
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 018.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -146,7 +150,9 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-   'Livraison SQL 006 a 015 terminee' as resultat,
+   'Livraison SQL 006 a 018 terminee' as resultat,
+   public.priced_amount(3, 1000, 3) = 1000 as lot_trois_ok,
+   public.priced_amount(6, 1000, 3) = 2000 as lot_six_ok,
   public.bottles(10, 2, 24) = 242 as conversion_242_ok,
   public.stock_parts(242, 24) = '{"cases":10,"bottles":2}'::jsonb as decomposition_casiers_ok,
   public.bottles(0, 7, 24) = 7 as bouteilles_seules_ok,

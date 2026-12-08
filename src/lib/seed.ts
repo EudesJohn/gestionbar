@@ -60,6 +60,7 @@ export function createDemoData(): Data {
   let modern=upgradeDemoData(data);
   modern.products.find(p=>p.name==='Voddy')!.price=1000;
   modern.products.find(p=>p.name==='Voddy')!.stock=100;
+  modern.managerLedger.push({id:uid(),managerId:'demo-admin',date:shiftDate(date,-14),kind:'entrust',merchandiseDelta:10000000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Valeur confiée au compte administrateur de démonstration'});
   modern.settings.paymentDelayDays=5;
   // Physical movements reconcile the demo sales and the stock shown today.
   modern.movements=[];modern.inventoryBaselines=[];
@@ -77,8 +78,8 @@ export function createDemoData(): Data {
   return modern;
 }
 export function upgradeDemoData(source:Data):Data {
-  if(source.featureVersion===4)return {...source,dailyProductReportVersion:1};
-  const data=structuredClone(source);data.featureVersion=4;data.dailyProductReportVersion=1;data.settings.paymentDelayDays??=5;
+  if(source.featureVersion===4)return {...source,dailyProductReportVersion:1,pricingVersion:1,connectedManagerVersion:1,dailyCollectionVersion:1};
+  const data=structuredClone(source);data.featureVersion=4;data.dailyProductReportVersion=1;data.pricingVersion=1;data.connectedManagerVersion=1;data.dailyCollectionVersion=1;data.settings.paymentDelayDays??=5;
   data.stockReceipts??=[];data.inventories??=[];data.inventoryBaselines??=[];data.punishments??=[];data.absences??=[];data.payPeriods??=[];data.salaryPayments??=[];data.payCorrections??=[];data.payAdjustments??=[];data.payslips??=[];
   for(const p of data.products){const packed=/beaufort|heineken|desperado|savana|budweiser|légende|blond/i.test(p.name);const factor=p.stockUnit==='case'?(p.pack>1?p.pack:packed?24:1):1;
     p.family=packed?'sobebra':'other';p.casePrice=packed?(p.stockUnit==='case'?p.price:p.price*(p.pack>1?p.pack:24)):undefined;

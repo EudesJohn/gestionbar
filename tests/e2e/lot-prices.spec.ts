@@ -1,0 +1,30 @@
+import { expect, test } from '@playwright/test';
+
+test('a three-bottle tariff survives a reload and values six bottles at 2000 on phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Ouvrir le menu', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Catalogue produits', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: 'Voddy' }).getByRole('button', { name: 'Modifier', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Modifier le produit', exact: true });
+  await editor.getByLabel('Prix pour', { exact: true }).selectOption('3');
+  await editor.getByLabel('Prix de vente du lot (FCFA)', { exact: true }).fill('1000');
+  await expect(editor).toContainText('6 bouteilles / unités) = 2 000 FCFA');
+  await editor.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(editor).not.toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Voddy' })).toContainText('1 000 FCFA pour 3');
+  await page.reload();
+  await page.getByRole('button', { name: 'Ouvrir le menu', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Stock & inventaire', exact: true }).click();
+  await page.getByRole('button', { name: 'Approvisionner', exact: true }).click();
+  const receipt = page.getByRole('dialog', { name: 'Nouvel approvisionnement', exact: true });
+  await receipt.getByLabel('Produit', { exact: true }).selectOption({ label: 'Voddy' });
+  await receipt.getByLabel('Quantité — unités', { exact: true }).fill('6');
+  await expect(receipt.locator('.mini-totals').filter({ hasText: 'Valeur de vente reçue' })).toContainText('2 000 FCFA');
+  await receipt.getByLabel('Fournisseur', { exact: true }).fill('Fournisseur test lot');
+  await receipt.getByRole('button', { name: 'Valider le stock', exact: true }).click();
+  await expect(receipt).not.toBeVisible();
+  await page.getByRole('button', { name: 'Livraisons', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Fournisseur test lot' })).toContainText('2 000 FCFA');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

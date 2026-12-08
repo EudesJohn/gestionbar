@@ -11,6 +11,8 @@ Application de gestion quotidienne d’un établissement : ventes, stock, person
 - Contrôle quotidien de disponibilité de la base, même sans utilisateur connecté.
 - Familles Sobebra / Autres produits, stock en bouteilles, inventaires et valeurs en FCFA.
 - Quantités vendues, classement et gain par produit, exports PDF et Excel.
+- Prises répétées par serveuse, gérant connecté automatique et point de la journée avec encaissements, crédits et manquants.
+- Rapports complets journaliers, hebdomadaires et mensuels, filtrables par gérant et serveuse, avec tous les totaux.
 - Punitions proposées par le gérant et validées par l’admin.
 - Périodes de salaire, délai de paiement, versements partiels et bulletins A4 versionnés.
 
@@ -32,7 +34,7 @@ Les étapes, migrations à appliquer et choix de calcul sont décrits dans [docs
 
 Le manuel complet est accessible dans l’application depuis **Aide & prise en main**, ainsi qu’en [HTML](public/manuel-utilisation.html) et en [PDF](public/manuel-utilisation.pdf). Les petites ampoules expliquent les actions, champs et indicateurs sans déclencher l’opération voisine. Les 15 chapitres et les documents exportés partagent le contenu de `src/content/user-guide.json` ; régénération : `npm run build:manual`.
 
-Le [fichier SQL complet prêt à exécuter](supabase/livraison_complete.sql) regroupe les migrations 006 à 015 pour une base existante avec 001 à 005. Pour une base déjà à 013, exécutez les migrations 014 puis 015 depuis Supabase SQL Editor ; si 014 est déjà installée, seul le correctif 015 est nécessaire. Voir [les instructions Supabase](docs/EXECUTER_SQL.md). Régénération : `npm run build:sql` ; vérification locale : `npm run test:sql`.
+Le [fichier SQL unique prêt à exécuter](supabase/livraison_complete.sql) regroupe les migrations 006 à 018 pour la base existante avec 001 à 005. Copiez tout ce fichier dans Supabase SQL Editor : il reconnaît les étapes déjà installées et applique les étapes manquantes en une transaction. Voir [les instructions Supabase](docs/EXECUTER_SQL.md). Régénération : `npm run build:sql` ; vérification locale : `npm run test:sql`. Le [rapport de reprise](docs/REPRISE_TRAVAIL_EN_COURS.md) détaille le fonctionnement, les vérifications et la publication.
 
 ```powershell
 npm run test:e2e -- --workers=2
