@@ -15,6 +15,7 @@ import { UserManual } from './components/UserManual';
 import { priceLabel } from './lib/business';
 import { errorHelp } from './lib/help';
 import { HelpTip } from './components/Help';
+import type { QuantityView } from './components/ProductStockOverview';
 
 const navigation = [
   { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
@@ -33,6 +34,7 @@ export function App() {
   const store = useStore(); const { data, profile, demo, loading, error, online, pending, needsAuthentication } = store;
   const [page, setPage] = useState<Page>('dashboard'); const [date, setDate] = useState(today);
   const [selectedManagerId, setSelectedManagerId] = useState('');
+  const [quantityView, setQuantityView] = useState<QuantityView>({ period: 'day' });
   const [modal, setModal] = useState<ModalState | null>(null); const [sidebar, setSidebar] = useState(false);
   const [toast, setToast] = useState(''); const [search, setSearch] = useState(false); const [query, setQuery] = useState('');
   const [notifications, setNotifications] = useState(false); const [help, setHelp] = useState(false);
@@ -64,6 +66,7 @@ export function App() {
     setModal(null); setNotifications(false); setSearch(false); setSidebar(false);
     setPage('dashboard');
     setSelectedManagerId('');
+    setQuantityView({ period: 'day' });
   }, [profile?.id, profile?.role]);
   useEffect(()=>{const id=new URLSearchParams(window.location.search).get('bulletin');if(!id||openedBulletin.current===id||!profile)return;const slip=data.payslips?.find(s=>s.id===id);if(slip){openedBulletin.current=id;setPage('payroll');setModal({type:'payroll',id:slip.snapshot.employee.id,month:slip.snapshot.period.month,slip:id});}},[data.payslips,profile]);
   const updateNotice = needRefresh ? <div className="update-banner" role="status">Une nouvelle version est disponible.<Button onClick={() => void updateServiceWorker(true)}>Mettre à jour</Button></div> : null;
@@ -72,7 +75,7 @@ export function App() {
   const currentLabel = page === 'settings' ? 'Paramètres' : navigation.find(n => n.id === page)?.label;
   const managers = [profile, ...store.profiles.filter(account => account.id !== profile.id)].filter(account => account.role === 'manager' || (account.id === profile.id && account.role === 'admin' && data.connectedManagerVersion === 1));
   const managerId = profile.role === 'manager' ? profile.id : managers.find(account => account.id === selectedManagerId)?.id || managers.find(account => data.managerLedger.some(entry => entry.managerId === account.id))?.id || managers[0]?.id || '';
-  const managerSelection = { managerId, managers, setManagerId: setSelectedManagerId };
+  const managerSelection = { managerId, managers, setManagerId: setSelectedManagerId, quantityView, setQuantityView };
   const lowStock = data.products.filter(p => p.stock <= p.threshold);
   const previousMonth=shiftDate(`${today().slice(0,7)}-01`,-1).slice(0,7);
   const salaryPeriods=[...(data.payPeriods||[]),...data.employees.filter(e=>e.salary>0&&e.hiredOn.slice(0,7)<=previousMonth&&(!e.departedOn||e.departedOn.slice(0,7)>=previousMonth)&&!data.payPeriods?.some(p=>p.employeeId===e.id&&p.month===previousMonth)&&!data.payrolls.some(p=>p.employeeId===e.id&&p.month===previousMonth)).map(e=>calculatePeriod(data,newPayPeriod(data,e,previousMonth,`preview-${e.id}`)))];

@@ -259,6 +259,10 @@ tfoot { background: #f5f8f3; font-weight: 600; }
 .stock-balance-notice { margin: 12px 0; padding: 12px; border: 1px solid #e6d6b7; border-radius: 6px; background: #fff8eb; color: #785728; font-size: 11px; line-height: 1.8; }
 .product-stock-overview { margin-bottom: 20px; overflow: hidden; }
 .manager-stock-summary .product-stock-overview .section-title { padding: 16px 16px 0; margin-bottom: 0; }
+.stock-period-toolbar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; padding: 12px 16px 0; }
+.stock-period-toolbar .field { flex: 1 1 160px; margin-bottom: 0; max-width: 240px; }
+.stock-period-toolbar input { width: 100%; min-width: 0; }
+.stock-period-error { padding: 0 16px; }
 .product-stock-overview .list-toolbar { flex-wrap: wrap; gap: 10px; padding: 14px 16px; }
 .product-stock-overview .list-toolbar > .select-control { width: auto; max-width: 100%; }
 .product-stock-overview .search-field { flex: 1; min-width: 0; }

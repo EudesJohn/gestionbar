@@ -151,6 +151,9 @@ export function errorHelp(message: string, fallback = 'start'): HelpContent {
 }
 
 const fieldRules: Rule[] = [
+  [/periode des quantites/, 'Choisissez Jour, Semaine, Mois ou Personnalisée pour les nombres vendus. La semaine va du lundi au dimanche ; le mois suit le calendrier. Personnalisée permet de choisir un début et une fin inclus. Le nombre restant correspond toujours au stock actuel.', 'dashboard'],
+  [/date des quantites/, 'Choisissez le jour de référence des ventes affichées. Pour Semaine ou Mois, toute la semaine ou le mois de cette date est pris en compte, jusqu’à aujourd’hui pour une période en cours. Le stock restant reste actuel.', 'dashboard'],
+  [/^date de debut$|^date de fin$/, 'Définissez le début et la fin de la période personnalisée des quantités vendues. Les deux dates sont incluses ; la fin doit être égale ou postérieure au début et ne peut pas être future. Le stock restant correspond à la situation actuelle.', 'dashboard'],
   [/autres produits vendus/, 'Valeur des autres produits vendus sur toute la journée, après comptage. Sobebra = total déclaré moins autres produits. Cette répartition conserve le cash et le Momo réellement reçus et le total de la journée.', 'closure'],
   [/situation de la serveuse/, 'A travaillé permet de saisir les montants remis. Repos correspond au repos hebdomadaire payé. N’a pas travaillé retire 1 000 FCFA de la paie pour cette journée.', 'daily'],
   [/^manquant/, 'Montant manquant constaté sur le papier de la serveuse. Saisissez 0 si le point est bon. Le montant crée sa dette et entre dans ses retenues sur salaire.', 'daily'],

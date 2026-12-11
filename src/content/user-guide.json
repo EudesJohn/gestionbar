@@ -25,6 +25,7 @@
     "roles": "Administrateur et gérant ; gains par produit réservés à l’administrateur",
     "steps": [
       "Dès l’ouverture, le tableau Produits vendus et stock restant affiche chaque produit, son nombre vendu à la date choisie et son nombre restant actuel, en casiers et bouteilles ou en unités. La recherche et le filtre Sobebra / Autres produits permettent de retrouver une référence. Ce tableau de quantités ne comporte aucun prix.",
+      "Dans Période des quantités, choisissez Jour, Semaine, Mois ou Personnalisée. Jour, Semaine et Mois utilisent la Date des quantités. Personnalisée affiche Date de début et Date de fin : les deux dates sont incluses. Les nombres vendus et le total suivent cet intervalle. La sélection est conservée entre le tableau de bord et le compte gérant.",
       "Sous les quantités, Stock actuel du gérant affiche les valeurs Sobebra, Autres produits et le total restant. L’administrateur peut choisir le compte ; le gérant voit son propre solde. Le compte sélectionné est conservé quand vous ouvrez Compte du gérant.",
       "Choisissez la date du tableau de bord. Les ventes, encaissements, dépenses et manquants correspondent aux fiches validées de cette date.",
       "Utilisez Enregistrer le point d’une serveuse pour recopier son cash, son Momo, son manquant et ses dettes clients. Le bouton Point de la journée permet ensuite de valider la répartition des familles.",
@@ -37,6 +38,7 @@
       "La valeur du stock et les dettes indiquent la situation actuelle, même si une date passée est sélectionnée pour les ventes.",
       "Un ancien stock non classé reste inclus dans le total et est signalé pour répartition par l’administrateur. Les points individuels en attente de validation sont signalés : leurs produits seront déduits du stock lors du point de journée.",
       "Les quantités par produit concernent tout le bar, réserve et comptoirs. Une vente enregistrée seulement en montant ne permet pas d’inventer le nombre vendu : les quantités manquantes sont signalées et le restant enregistré est actualisé par le détail produits ou un inventaire.",
+      "La semaine va du lundi au dimanche et le mois suit le calendrier ; une période en cours s’arrête à aujourd’hui. En période personnalisée, la fin doit être égale ou postérieure au début et les dates ne peuvent pas être futures. Le nombre restant reste le stock actuel, quelle que soit la période des ventes.",
       "Les notifications sont calculées à partir des données enregistrées. Une opération en attente de synchronisation reste provisoire."
     ],
     "example": "Ventes de 40 000 FCFA, cash de 25 000 et Momo de 10 000 : comparez aussi les dépenses, crédits et manquants avant la clôture."
