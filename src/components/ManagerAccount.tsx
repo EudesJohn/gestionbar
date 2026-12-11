@@ -9,6 +9,8 @@ import { Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, Pa
 import { custodyValue,priceLabel,quantityLabel } from '../lib/business';
 import { QuantityInput } from './BottleStockPages';
 import { CreateAccount } from './AccountsPanel';
+import { ManagerStockSummary } from './ManagerStockSummary';
+import type { ManagerSelection } from './ManagerStockSummary';
 
 const amountInput = { type: 'number', min: 0, max: 1000000000, step: 1, inputMode: 'numeric' } as const;
 const labels = { entrust: 'Marchandise confiée', sales: 'Produits pris / fiche serveuse', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse', family_allocation: 'Répartition par famille' };
@@ -24,11 +26,8 @@ function custodyDetail(line: CustodyLine) {
   return `${line.quantity} unités × ${fcfa(line.price)} = ${fcfa(line.amount)}`;
 }
 
-export function ManagerAccount({ notify }: { notify: (message: string) => void }) {
-  const { data, profile, profiles, demo } = useStore();
-  const managers = profiles.filter(p => p.role === 'manager' || (data.connectedManagerVersion === 1 && p.id === profile?.id && p.role === 'admin'));
-  const [selectedManagerId, setManagerId] = useState('');
-  const managerId = profile?.role === 'manager' ? profile.id : managers.find(p => p.id === selectedManagerId)?.id || managers[0]?.id || '';
+export function ManagerAccount({ notify, managerId, managers, setManagerId }: ManagerSelection & { notify: (message: string) => void }) {
+  const { data, profile, demo } = useStore();
   const [creating, setCreating] = useState(false);
   const [modal, setModal] = useState<'entrust' | 'deposit' | 'inventory' | 'allocate' | null>(null);
   const [reverse, setReverse] = useState('');
@@ -37,19 +36,17 @@ export function ManagerAccount({ notify }: { notify: (message: string) => void }
   const entries = (data.managerLedger || []).filter(e => e.managerId === managerId);
   const inventories = (data.managerInventories || []).filter(i => i.managerId === managerId);
   return <>
-    <PageTitle eyebrow="LE COMPTOIR, EN VALEUR" title="Compte du gérant" description="Marchandise confiée au prix de vente, fonds encaissés et dépôts au promoteur."
+    <PageTitle eyebrow="LE COMPTOIR, EN VALEUR" title="Compte du gérant" description="Stock restant Sobebra et Autres produits, argent détenu et dépôts au promoteur."
       actions={<>{profile?.role === 'admin' && <><Button icon={Package} disabled={!managerId} onClick={() => setModal('entrust')}>Confier des casiers</Button>{data.dailyControlVersion===1&&<Button variant="secondary" disabled={!managerId || familyBalance.unallocated <= 0 || familyBalance.pendingCount > 0} onClick={() => setModal('allocate')}>Répartir le solde non classé</Button>}</>}<Button variant="secondary" icon={Banknote} disabled={!managerId} onClick={() => setModal('deposit')}>Enregistrer un dépôt</Button><Button variant="secondary" icon={ClipboardCheck} disabled={!managerId} onClick={() => setModal('inventory')}>Inventaire en valeur</Button></>} />
-    {profile?.role === 'admin' && <div className="manager-picker"><Field label="Compte à consulter"><Select value={managerId} onChange={e => setManagerId(e.target.value)}><option value="">Choisir le gérant</option>{managers.map(p => <option value={p.id} key={p.id}>{p.name}{p.id === profile.id ? ' · mon compte' : ''}</option>)}</Select></Field></div>}
     {!managerId && <Empty title="Créez d’abord le compte du gérant" text={demo ? 'La création de vrais comptes est disponible sur le site connecté à Supabase.' : 'Créez un accès personnel pour votre gérant. Vous pourrez ensuite lui confier la marchandise.'}>
       {profile?.role === 'admin' && <Button icon={Plus} disabled={demo} onClick={() => setCreating(true)}>Créer un gérant</Button>}
     </Empty>}
-    <div className="stats-grid">
-      <Stat label="Marchandise encore au comptoir" value={money(balance.merchandise)} icon={Package} />
+    {managerId && <ManagerStockSummary managerId={managerId} managers={managers} setManagerId={setManagerId} />}
+    <div className="stats-grid three">
       <Stat label="Cash détenu par le gérant" value={money(balance.cash)} icon={Banknote} color="blue" />
       <Stat label="Momo détenu par le gérant" value={money(balance.momo)} icon={Wallet} color="purple" />
-      <Stat label="Valeur totale à justifier" value={money(balance.total)} icon={ClipboardCheck} color="orange" />
+      <Stat label="Valeur totale à justifier" value={money(balance.total)} icon={ClipboardCheck} color="orange" note="Stock restant + cash détenu + Momo détenu" />
     </div>
-     {managerId && data.dailyControlVersion===1 && <section className="panel secondary-section"><SectionTitle title="Marchandise restante par famille" description="Les marchandises confiées augmentent ces comptes. Chaque point de journée validé déduit sa part Sobebra et Autres produits." /><div className="mini-totals"><span>Sobebra<strong>{fcfa(familyBalance.sobebra)}</strong></span><span>Autres produits<strong>{fcfa(familyBalance.other)}</strong></span><span>Total restant<strong>{fcfa(familyBalance.merchandise)}</strong></span>{familyBalance.unallocated > 0 && <span>Non classé<strong>{fcfa(familyBalance.unallocated)}</strong></span>}</div>{familyBalance.pendingCount > 0 && <p className="form-note">Anciennes prises en attente de point : {familyBalance.pendingCount} ({fcfa(familyBalance.pending)}). Elles sont déjà retirées du solde de marchandise ci-dessus.</p>}</section>}
     <div className="info-box"><ClipboardCheck size={20} /><p>{data.featureVersion===4?'La remise au gérant transfère la responsabilité de la marchandise en valeur. Le stock physique du bar ne diminue que lors des ventes détaillées ou du comptage.':'Une remise de 10 casiers au prix de vente de 6 000 FCFA ajoute 60 000 FCFA.'} Un point individuel ajoute le cash et le Momo réellement reçus. Les manquants sont à la charge de la serveuse ; les crédits restent à la charge des clients. Un dépôt retire les fonds déjà encaissés.</p></div>
     <section className="panel secondary-section"><SectionTitle title="Historique du compte" description="Chaque opération reste enregistrée. Une correction passe par une écriture inverse." />
       <div className="table-scroll secondary-section"><table><thead><tr><th>Date</th><th>Opération / référence</th><th className="numeric">Marchandise</th><th className="numeric">Cash</th><th className="numeric">Momo</th><th className="numeric">Manquants / dettes clients</th><th /></tr></thead><tbody>

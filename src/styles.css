@@ -247,6 +247,17 @@ tfoot { background: #f5f8f3; font-weight: 600; }
 .info-box strong { color: #5e7748; }
 .page-info { margin-top: 22px; }
 .manager-picker { max-width: 360px; }
+.manager-stock-summary { padding: 20px; margin-bottom: 24px; border: 1px solid #cddfcf; border-top: 3px solid #39714f; border-radius: 9px; background: #f0f5ef; min-width: 0; }
+.manager-stock-summary .section-title { padding: 0; margin-bottom: 16px; flex-wrap: wrap; }
+.manager-stock-summary .section-title h2 { color: #24543b; }
+.manager-stock-summary .section-title p { color: #617563; }
+.manager-stock-summary .stats-grid { margin-bottom: 12px; }
+.manager-stock-summary .stat-value { white-space: normal; overflow-wrap: anywhere; font-size: clamp(19px, 2vw, 30px); }
+.manager-stock-summary .stat-icon { flex-shrink: 0; }
+.manager-stock-summary .stat-bottom small { color: #627664; font-size: 10px; line-height: 1.5; }
+.stock-balance-note { color: #526a57; font-size: 11px; line-height: 1.8; }
+.stock-balance-notice { margin: 12px 0; padding: 12px; border: 1px solid #e6d6b7; border-radius: 6px; background: #fff8eb; color: #785728; font-size: 11px; line-height: 1.8; }
+@media (max-width: 600px) { .manager-stock-summary { padding: 13px; } .manager-stock-summary .stat-card { padding: 12px; } }
 .cell-note { display: block; color: #697b63; font-size: 10px; line-height: 1.6; white-space: normal; max-width: 300px; margin-top: 4px; }
 .credit-entry { padding: 16px; border: 1px solid #e3ebda; border-radius: 8px; margin-bottom: 15px; background: #fafcf7; }
 .credit-entry-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; color: #46623b; font-size: 12px; }

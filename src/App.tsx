@@ -32,6 +32,7 @@ const roles = { admin: 'Administrateur', manager: 'Gérant', pending: 'Accès en
 export function App() {
   const store = useStore(); const { data, profile, demo, loading, error, online, pending, needsAuthentication } = store;
   const [page, setPage] = useState<Page>('dashboard'); const [date, setDate] = useState(today);
+  const [selectedManagerId, setSelectedManagerId] = useState('');
   const [modal, setModal] = useState<ModalState | null>(null); const [sidebar, setSidebar] = useState(false);
   const [toast, setToast] = useState(''); const [search, setSearch] = useState(false); const [query, setQuery] = useState('');
   const [notifications, setNotifications] = useState(false); const [help, setHelp] = useState(false);
@@ -62,12 +63,16 @@ export function App() {
   useEffect(() => {
     setModal(null); setNotifications(false); setSearch(false); setSidebar(false);
     setPage('dashboard');
+    setSelectedManagerId('');
   }, [profile?.id, profile?.role]);
   useEffect(()=>{const id=new URLSearchParams(window.location.search).get('bulletin');if(!id||openedBulletin.current===id||!profile)return;const slip=data.payslips?.find(s=>s.id===id);if(slip){openedBulletin.current=id;setPage('payroll');setModal({type:'payroll',id:slip.snapshot.employee.id,month:slip.snapshot.period.month,slip:id});}},[data.payslips,profile]);
   const updateNotice = needRefresh ? <div className="update-banner" role="status">Une nouvelle version est disponible.<Button onClick={() => void updateServiceWorker(true)}>Mettre à jour</Button></div> : null;
   if (loading) return <><div className="loading-screen"><span className="brand-icon"><Wine size={30} /></span><h1>Comptoir<span>.</span></h1><p>Votre bar prend place…</p><span className="loader" /></div>{updateNotice}</>;
   if (!profile || !['admin', 'manager'].includes(profile.role)) return <HelpScope value="start"><Login error={error} />{updateNotice}{help && <UserManual initialSection={manualSection} close={() => setHelp(false)} />}</HelpScope>;
   const currentLabel = page === 'settings' ? 'Paramètres' : navigation.find(n => n.id === page)?.label;
+  const managers = [profile, ...store.profiles.filter(account => account.id !== profile.id)].filter(account => account.role === 'manager' || (account.id === profile.id && account.role === 'admin' && data.connectedManagerVersion === 1));
+  const managerId = profile.role === 'manager' ? profile.id : managers.find(account => account.id === selectedManagerId)?.id || managers.find(account => data.managerLedger.some(entry => entry.managerId === account.id))?.id || managers[0]?.id || '';
+  const managerSelection = { managerId, managers, setManagerId: setSelectedManagerId };
   const lowStock = data.products.filter(p => p.stock <= p.threshold);
   const previousMonth=shiftDate(`${today().slice(0,7)}-01`,-1).slice(0,7);
   const salaryPeriods=[...(data.payPeriods||[]),...data.employees.filter(e=>e.salary>0&&e.hiredOn.slice(0,7)<=previousMonth&&(!e.departedOn||e.departedOn.slice(0,7)>=previousMonth)&&!data.payPeriods?.some(p=>p.employeeId===e.id&&p.month===previousMonth)&&!data.payrolls.some(p=>p.employeeId===e.id&&p.month===previousMonth)).map(e=>calculatePeriod(data,newPayPeriod(data,e,previousMonth,`preview-${e.id}`)))];
@@ -92,7 +97,7 @@ export function App() {
         {!online && <div className="status-banner"><WifiOff size={17} /><span>Hors connexion : vous pouvez travailler. Vos opérations sont enregistrées sur cet appareil et seront synchronisées au retour d’Internet.</span></div>}
         {!demo && online && needsAuthentication && <div className="status-banner"><ShieldCheck size={17} /><span>Vos données locales sont disponibles. Reconnectez-vous pour envoyer vos opérations et recevoir celles de l’équipe.</span><ActionButton onClick={() => setReconnecting(true)}>Se reconnecter</ActionButton></div>}
         {!!pending.length && <div className="status-banner"><RefreshCw size={17} /><span>{pending.length} opération(s) en attente. Les totaux incluent les opérations locales applicables, à confirmer par le serveur.</span><ActionButton onClick={() => setModal({ type: 'queue' })}>Vérifier</ActionButton></div>}
-        {page === 'dashboard' ? <Dashboard date={date} setDate={setDate} navigate={navigate} open={setModal} notify={notify} /> : <Pages page={page} date={date} setDate={setDate} open={setModal} notify={notify} />}
+        {page === 'dashboard' ? <Dashboard {...managerSelection} date={date} setDate={setDate} navigate={navigate} open={setModal} notify={notify} /> : <Pages {...managerSelection} page={page} date={date} setDate={setDate} open={setModal} notify={notify} />}
       </main>
     </div>
     {modal && <Forms modal={modal} date={date} close={() => setModal(null)} open={setModal} notify={notify} />}

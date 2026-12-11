@@ -3,7 +3,7 @@ import { fieldHelp } from '../lib/help';
 import { ArrowRight, ArrowUpRight, Banknote, CalendarDays, Check, ChevronDown, CircleAlert, Clock3, ClipboardList, Download, FileCheck2, Package, Plus, Smartphone, TrendingUp, Users, Wallet } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useStore } from '../store';
-import { activeSheets, managerFamilyBalance, receivedValue, salesValue, summary } from '../lib/domain';
+import { activeSheets, receivedValue, salesValue, summary } from '../lib/domain';
 import { dateLabel, fcfa, money, shiftDate, shortName, today } from '../lib/format';
 import { Avatar, Badge, Button, SectionTitle, Stat } from './ui';
 import type { Page } from '../types';
@@ -15,9 +15,11 @@ import { AnalyticsPanels, PaymentDonut, SalesTrend } from './charts/AnalyticsPan
 import { ProductStatistics } from './ProductStatistics';
 import { scopedReportData } from '../lib/reports';
 import { receiptDay } from '../lib/daily-receipts';
+import { ManagerStockSummary } from './ManagerStockSummary';
+import type { ManagerSelection } from './ManagerStockSummary';
 
-interface Props { date: string; setDate: (date: string) => void; navigate: (page: Page) => void; open: (modal: ModalState) => void; notify: (text: string) => void }
-export function Dashboard({ date, setDate, navigate, open, notify }: Props) {
+interface Props extends ManagerSelection { date: string; setDate: (date: string) => void; navigate: (page: Page) => void; open: (modal: ModalState) => void; notify: (text: string) => void }
+export function Dashboard({ date, setDate, navigate, open, notify, managerId, managers, setManagerId }: Props) {
   const { data, demo, profile, profiles } = useStore(); const [period, setPeriod] = useState<AnalyticsPeriod>('week'); const [grouping, setGrouping] = useState<Grouping>('day'); const [exporting, setExporting] = useState(false);
   const { from, to } = analyticsRange(date, period);
   const sheets = activeSheets(data, date); const totals = summary(sheets);
@@ -27,7 +29,6 @@ export function Dashboard({ date, setDate, navigate, open, notify }: Props) {
   const max = Math.max(100000, ...chartDays.map(d => Math.max(d.sales, d.previous))) * 1.2;
   const lowStock = data.products.filter(p => p.stock <= p.threshold);
   const activeEmployees = data.employees.filter(e => e.status === 'active' && e.approvalStatus !== 'pending' && e.approvalStatus !== 'rejected');
-  const familyBalance = profile?.role === 'manager' ? managerFamilyBalance(data, profile.id) : undefined;
   const direct = receiptDay(data, date);
   const groupedSheets=new Map<string,typeof sheets>();for(const sheet of sheets){const group=groupedSheets.get(sheet.employeeId)||[];group.push(sheet);groupedSheets.set(sheet.employeeId,group);}
   const ranking=[...groupedSheets.entries()].map(([,rows])=>({...rows[0],mode:'amount' as const,merchandiseValue:rows.reduce((sum,s)=>sum+salesValue(s),0),cash:rows.reduce((sum,s)=>sum+s.cash,0),momo:rows.reduce((sum,s)=>sum+s.momo,0),expense:rows.reduce((sum,s)=>sum+s.expense,0),credit:rows.reduce((sum,s)=>sum+s.credit,0),shortage:rows.reduce((sum,s)=>sum+s.shortage,0),collectionStatus:rows.some(s=>s.collectionStatus==='pending')?'pending' as const:'recorded' as const})).sort((a,b)=>salesValue(b)-salesValue(a));
@@ -36,6 +37,7 @@ export function Dashboard({ date, setDate, navigate, open, notify }: Props) {
   const saveReport = async () => { setExporting(true); try { const reportData=scopedReportData(data,profile?.role==='manager'?profile.id:''); await exportReport(reportData, activeSheets(reportData,date), 'pdf', `day-${date}`, [...profiles.filter(p=>p.id!==profile?.id),...(profile?[profile]:[])], {from:date,to:date,title:'journalier',scope:profile?.role==='manager'?`Gérant : ${profile.name}`:undefined,includeCosts:profile?.role==='admin'}); notify('Le rapport PDF a été téléchargé.'); } catch { notify('Le téléchargement a échoué. Réessayez.'); } finally { setExporting(false); } };
   return <>
     <div className="dashboard-heading"><div><div className="eyebrow">VOTRE BAR, EN UN REGARD</div><h1>Bonjour, {shortName(profile?.name || '')} <span className="greeting-dot">.</span></h1><p>Gardez un œil sur l’essentiel, où que vous soyez.</p></div><div className="page-actions"><Button variant="secondary" icon={Download} onClick={() => void saveReport()} disabled={exporting}>{exporting ? 'Exporter…' : 'Exporter'}</Button><Button variant="secondary" icon={FileCheck2} onClick={() => open({ type: 'closure' })}>Point de la journée</Button><Button icon={Plus} onClick={() => open({ type: 'sheet' })}>{direct ? 'Enregistrer le point d’une serveuse' : 'Enregistrer une prise'}</Button></div></div>
+    {data.calculationVersion === 3 && <ManagerStockSummary managerId={managerId} managers={managers} setManagerId={setManagerId} onAccount={() => navigate('manager')} />}
     <div className="overview-toolbar"><div className="overview-tabs"><span className="selected">Vue d’ensemble</span><ActionButton onClick={() => navigate('reports')}>Performance <ArrowUpRight size={13} /></ActionButton></div><div className="overview-date"><span className="live-label"><i />{demo ? 'Aperçu de démonstration' : 'Suivi en direct'}</span><label className="date-picker"><CalendarDays size={15} /><span>{date === today() ? "Aujourd’hui" : dateLabel(date, { day: 'numeric', month: 'short' })}<span className="date-long">, {dateLabel(date, { day: 'numeric', month: 'short', year: 'numeric' })}</span></span><ChevronDown size={14} /><input aria-label="Date du tableau de bord" type="date" max={today()} value={date} onChange={e => e.target.value && setDate(e.target.value)} /></label><HelpTip content={fieldHelp('Date du tableau de bord', 'dashboard')} /></div></div>
     <div className="stats-grid">
       <Stat label="Ventes du jour" value={money(totals.sales)} icon={TrendingUp} change={growth(totals.sales, previous.sales)} note="vs le même jour à J−7" spark={chartDays.map(d => d.sales / max * 28)} />
@@ -43,7 +45,6 @@ export function Dashboard({ date, setDate, navigate, open, notify }: Props) {
       <Stat label="Mobile Money" value={money(totals.momo)} icon={Smartphone} color="purple" change={growth(totals.momo, previous.momo)} note="vs le même jour à J−7" spark={chartDays.map(d => d.momo / max * 28)} />
       <Stat label="Manquants du jour" value={money(totals.shortage)} icon={Wallet} color="orange" note={`${sheets.filter(s => s.shortage > 0).length} serveuses concernées`} change={`${rate} % de la marchandise prise`} />
     </div>
-     {familyBalance && data.dailyControlVersion===1 && <section className="panel secondary-section"><SectionTitle title="Marchandise à votre charge" description="Les remises de marchandises augmentent ces soldes. Le point validé de chaque journée les diminue." action={<ActionButton className="text-button" onClick={() => navigate('manager')}>Compte du gérant <ArrowRight size={14} /></ActionButton>} /><div className="mini-totals"><span>Compte Sobebra<strong>{fcfa(familyBalance.sobebra)}</strong></span><span>Compte Autres produits<strong>{fcfa(familyBalance.other)}</strong></span><span>Total restant<strong>{fcfa(familyBalance.merchandise)}</strong></span></div>{familyBalance.unallocated > 0 && <p className="form-note">Solde non réparti : {fcfa(familyBalance.unallocated)}. Demandez à l’administrateur de le classer par famille.</p>}</section>}
     {data.featureVersion===4&&profile?.role==='admin'&&<ProductStatistics notify={notify} initialDate={date}/>}
     <div className="analytics-toolbar">
       <div><h2>Votre activité en graphiques</h2><p>{dateLabel(from)}{from !== to ? ` — ${dateLabel(to)}` : ''}</p></div>

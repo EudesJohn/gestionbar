@@ -18,15 +18,16 @@ import { debtLabels } from './Forms';
 import { Avatar, Badge, Button, Empty, ErrorMessage, Field, Input, PageTitle, SearchInput, SectionTitle, Select, Stat } from './ui';
 import { attendanceLabels } from '../lib/attendance';
 import { dailyReceiptProgress, receiptDay } from '../lib/daily-receipts';
+import type { ManagerSelection } from './ManagerStockSummary';
 
-interface Props { page: Page; date: string; setDate: (value: string) => void; open: (modal: ModalState) => void; notify: (text: string) => void }
+interface Props extends ManagerSelection { page: Page; date: string; setDate: (value: string) => void; open: (modal: ModalState) => void; notify: (text: string) => void }
 export function Pages(props: Props) {
   switch (props.page) {
     case 'daily': return <Daily {...props} />;
     case 'team': return <Team {...props} />;
     case 'products': return <ProductsPage {...props} />;
     case 'stock': return <StockPage {...props} />;
-    case 'manager': return <ManagerPage notify={props.notify} />;
+    case 'manager': return <ManagerPage {...props} />;
     case 'debts': return <Debts {...props} />;
     case 'punishments': return <PunishmentsPage notify={props.notify}/>;
     case 'payroll': return <PayrollPage {...props} />;
@@ -37,7 +38,7 @@ export function Pages(props: Props) {
 }
 function ProductsPage(props: Props) { const { data } = useStore(); return data.featureVersion===4?<BottleCatalogue {...props}/>:data.calculationVersion === 3 ? <CataloguePage {...props} /> : <LegacyProducts {...props} />; }
 function StockPage(props: Props) { const { data } = useStore(); return data.featureVersion===4?<BottleStock {...props}/>:data.calculationVersion === 3 ? <CentralStockPage {...props} /> : <LegacyStock {...props} />; }
-function ManagerPage({ notify }: { notify: (text: string) => void }) { const { data } = useStore(); return data.calculationVersion === 3 ? <ManagerAccount notify={notify} /> : <Empty title="Mise à jour du compte gérant attendue" text="Installez la migration « saisie en montants » dans Supabase pour activer les casiers, le compte du gérant et les dépôts séparés." />; }
+function ManagerPage(props: Props) { const { data } = useStore(); return data.calculationVersion === 3 ? <ManagerAccount {...props} /> : <Empty title="Mise à jour du compte gérant attendue" text="Installez la migration « saisie en montants » dans Supabase pour activer les casiers, le compte du gérant et les dépôts séparés." />; }
 function DateInput({ date, setDate }: Pick<Props, 'date' | 'setDate'>) { return <div className="date-input"><CalendarDays size={16} /><Input type="date" aria-label="Choisir la date" max={today()} value={date} onChange={e => e.target.value && setDate(e.target.value)} /></div>; }
 function Daily({ date, setDate, open }: Props) {
   const { data, profile } = useStore(); const [search, setSearch] = useState(''); const [tab, setTab] = useState('active');
