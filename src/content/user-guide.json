@@ -153,7 +153,7 @@
       "L’administrateur crée d’abord un compte Gérant dans Paramètres → Comptes & rôles, puis le sélectionne dans Compte du gérant.",
       "Le stock Sobebra et le stock Autres produits apparaissent en premier, avec leur total, comme sur le tableau de bord. Cash détenu, Momo détenu et valeur totale à justifier apparaissent ensuite.",
       "Avec Confier des casiers, ajoutez les produits et les quantités remis sous sa responsabilité. La valeur est calculée au prix de vente.",
-      "Les points individuels enregistrent le cash et le Momo remis. La validation du point de journée déduit la marchandise par famille. Le tableau de bord affiche les deux soldes restants Sobebra et Autres produits ; toute nouvelle remise les augmente.",
+      "Les points individuels enregistrent le cash et le Momo remis sur le compte de la personne connectée. Dans Point de la journée, le sélecteur indique le nombre de points par compte et ouvre celui qui contient les saisies si votre compte est vide. La validation déduit la marchandise par famille. Un stock confié insuffisant ou non réparti est expliqué avant validation ; vérifiez les marchandises réellement confiées et leur répartition dans Compte du gérant.",
       "Quand le promoteur reçoit réellement de l’argent, choisissez Enregistrer un dépôt. Indiquez Cash ou Mobile Money, le montant et une référence ou un destinataire.",
       "Utilisez Inventaire en valeur pour comparer la valeur de vente de la marchandise réellement restante à la valeur attendue.",
       "Relisez l’historique du compte. L’administrateur peut corriger une remise ou un dépôt par une annulation motivée qui conserve l’original."

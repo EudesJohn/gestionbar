@@ -159,3 +159,30 @@ test('quantity periods include custom start and end dates, preserve current stoc
   await expect(row.locator('td').nth(1)).toContainText('7 bouteilles au total');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('daily point opens the account holding todays receipts and explains insufficient entrusted stock', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Bonjour, Eudes' })).toBeVisible();
+  await page.evaluate(async () => {
+    const storage = await import('/src/lib/private-storage.ts' as string);
+    const snapshot = await storage.readSnapshot('demo');
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Porto-Novo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const employee = snapshot.data.employees[0];
+    snapshot.data.employees = [employee];
+    snapshot.data.sheets = [{ ...snapshot.data.sheets[0], id: 'receipt-on-other-account', employeeId: employee.id, managerId: 'demo-manager', date, mode: 'amount', entrySource: 'daily_receipt', merchandiseValue: 411491, cash: 310000, momo: 100000, shortage: 1491, credit: 0, collectionStatus: 'recorded', collectionSheetId: 'receipt-on-other-account', lines: [], status: 'validated' }];
+    snapshot.data.attendance = [{ id: 'worked-today', employeeId: employee.id, date, status: 'worked', author: 'demo-manager', createdAt: new Date().toISOString() }];
+    snapshot.data.managerLedger = [{ id: 'small-stock', managerId: 'demo-manager', date, kind: 'entrust', merchandiseDelta: 55080, sobebraDelta: 55080, otherDelta: 0, cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: 'Stock insuffisant pour ce point' }];
+    snapshot.data.closures = [];
+    snapshot.data.dailyManagerPoints = [];
+    await storage.saveSnapshot('demo', snapshot);
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Point de la journée', exact: true }).click();
+  const point = page.getByRole('dialog', { name: 'Point de la journée', exact: true });
+  await expect(point.getByLabel('Compte du gérant', { exact: true })).toHaveValue('demo-manager');
+  await expect(point.locator('tfoot')).toContainText('411 491');
+  await expect(point.getByRole('alert')).toContainText('55 080');
+  await expect(point.getByRole('alert')).toContainText('marchandise');
+  await point.getByLabel('Autres produits vendus (FCFA)', { exact: true }).fill('0');
+  await expect(point.getByRole('button', { name: 'Valider le point de la journée', exact: true })).toBeDisabled();
+});
