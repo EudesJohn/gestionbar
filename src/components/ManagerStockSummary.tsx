@@ -1,10 +1,11 @@
 import { ArrowRight, Package, Wine } from 'lucide-react';
 import { useStore } from '../store';
 import { managerFamilyBalance, receivedValue } from '../lib/domain';
-import { fcfa, money } from '../lib/format';
+import { fcfa, money, today } from '../lib/format';
 import type { Profile } from '../types';
 import { ActionButton, HelpScope } from './Help';
 import { Field, SectionTitle, Select, Stat } from './ui';
+import { ProductStockOverview } from './ProductStockOverview';
 
 export interface ManagerSelection {
   managerId: string;
@@ -12,7 +13,7 @@ export interface ManagerSelection {
   setManagerId: (id: string) => void;
 }
 
-export function ManagerStockSummary({ managerId, managers, setManagerId, onAccount }: ManagerSelection & { onAccount?: () => void }) {
+export function ManagerStockSummary({ managerId, managers, setManagerId, onAccount, date = today() }: ManagerSelection & { onAccount?: () => void; date?: string }) {
   const { data, profile } = useStore();
   const balance = managerFamilyBalance(data, managerId);
   const familiesAvailable = data.dailyControlVersion === 1;
@@ -21,6 +22,7 @@ export function ManagerStockSummary({ managerId, managers, setManagerId, onAccou
   const pendingValue = pendingPoints.reduce((total, sheet) => total + receivedValue(sheet), 0);
   const familyNote = balance.unallocated ? 'Montant déjà classé · répartition à compléter' : 'Stock restant au prix de vente';
   return <HelpScope value="manager"><section className="manager-stock-summary" aria-label="Stock actuel du gérant">
+    <ProductStockOverview date={date} />
     <SectionTitle title="Stock actuel du gérant" description={`${managers.find(manager => manager.id === managerId)?.name || profile?.name || 'Compte gérant'} · Valeur au prix de vente`}
       action={onAccount && <ActionButton className="text-button" onClick={onAccount}>Compte du gérant <ArrowRight size={14} /></ActionButton>} />
     {profile?.role === 'admin' && managers.length > 0 && <div className="manager-picker"><Field label="Compte à consulter"><Select value={managerId} onChange={event => setManagerId(event.target.value)}>{managers.map(manager => <option value={manager.id} key={manager.id}>{manager.name}{manager.id === profile.id ? ' · mon compte' : ''}</option>)}</Select></Field></div>}

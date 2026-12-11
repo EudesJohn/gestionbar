@@ -257,6 +257,20 @@ tfoot { background: #f5f8f3; font-weight: 600; }
 .manager-stock-summary .stat-bottom small { color: #627664; font-size: 10px; line-height: 1.5; }
 .stock-balance-note { color: #526a57; font-size: 11px; line-height: 1.8; }
 .stock-balance-notice { margin: 12px 0; padding: 12px; border: 1px solid #e6d6b7; border-radius: 6px; background: #fff8eb; color: #785728; font-size: 11px; line-height: 1.8; }
+.product-stock-overview { margin-bottom: 20px; overflow: hidden; }
+.manager-stock-summary .product-stock-overview .section-title { padding: 16px 16px 0; margin-bottom: 0; }
+.product-stock-overview .list-toolbar { flex-wrap: wrap; gap: 10px; padding: 14px 16px; }
+.product-stock-overview .list-toolbar > .select-control { width: auto; max-width: 100%; }
+.product-stock-overview .search-field { flex: 1; min-width: 0; }
+.product-stock-overview .search-field input { min-width: 0; width: 100%; }
+.product-stock-overview .table-scroll { max-height: 360px; overflow: auto; }
+.product-stock-overview table { table-layout: fixed; white-space: normal; }
+.product-stock-overview th, .product-stock-overview td { padding: 12px 10px; overflow-wrap: anywhere; color: #435d48; }
+.product-stock-overview th { position: sticky; top: 0; z-index: 1; background: #f3f7f1; font-weight: 600; }
+.product-stock-overview th:first-child { width: 36%; }
+.product-stock-overview td small { display: block; margin-top: 5px; font-size: 10px; color: #617563; }
+.stock-quantity-note, .stock-quantity-notice { padding: 12px 16px; font-size: 11px; line-height: 1.8; color: #526a57; }
+.stock-quantity-notice { margin: 0 12px 12px; border-radius: 6px; background: #fff8eb; color: #785728; }
 @media (max-width: 600px) { .manager-stock-summary { padding: 13px; } .manager-stock-summary .stat-card { padding: 12px; } }
 .cell-note { display: block; color: #697b63; font-size: 10px; line-height: 1.6; white-space: normal; max-width: 300px; margin-top: 4px; }
 .credit-entry { padding: 16px; border: 1px solid #e3ebda; border-radius: 8px; margin-bottom: 15px; background: #fafcf7; }

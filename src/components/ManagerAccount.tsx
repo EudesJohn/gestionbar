@@ -26,7 +26,7 @@ function custodyDetail(line: CustodyLine) {
   return `${line.quantity} unités × ${fcfa(line.price)} = ${fcfa(line.amount)}`;
 }
 
-export function ManagerAccount({ notify, managerId, managers, setManagerId }: ManagerSelection & { notify: (message: string) => void }) {
+export function ManagerAccount({ notify, managerId, managers, setManagerId, date }: ManagerSelection & { notify: (message: string) => void; date?: string }) {
   const { data, profile, demo } = useStore();
   const [creating, setCreating] = useState(false);
   const [modal, setModal] = useState<'entrust' | 'deposit' | 'inventory' | 'allocate' | null>(null);
@@ -41,7 +41,7 @@ export function ManagerAccount({ notify, managerId, managers, setManagerId }: Ma
     {!managerId && <Empty title="Créez d’abord le compte du gérant" text={demo ? 'La création de vrais comptes est disponible sur le site connecté à Supabase.' : 'Créez un accès personnel pour votre gérant. Vous pourrez ensuite lui confier la marchandise.'}>
       {profile?.role === 'admin' && <Button icon={Plus} disabled={demo} onClick={() => setCreating(true)}>Créer un gérant</Button>}
     </Empty>}
-    {managerId && <ManagerStockSummary managerId={managerId} managers={managers} setManagerId={setManagerId} />}
+    {managerId && <ManagerStockSummary date={date} managerId={managerId} managers={managers} setManagerId={setManagerId} />}
     <div className="stats-grid three">
       <Stat label="Cash détenu par le gérant" value={money(balance.cash)} icon={Banknote} color="blue" />
       <Stat label="Momo détenu par le gérant" value={money(balance.momo)} icon={Wallet} color="purple" />
