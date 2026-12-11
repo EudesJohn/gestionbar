@@ -20,7 +20,9 @@ export function scopedReportData(data: Data, managerId = '', employeeId = ''): D
   const debtIds = new Set(debts.map(d => d.id));
   const periods = (data.payPeriods || []).filter(p => !managerId && (!employeeId || p.employeeId === employeeId));
   const periodIds = new Set(periods.map(p => p.id));
-  return { ...data, sheets, debts, settlements: data.settlements.filter(s => debtIds.has(s.debtId)),
+   return { ...data, sheets, debts, settlements: data.settlements.filter(s => debtIds.has(s.debtId)),
+     attendance: (data.attendance || []).filter(a => !employeeId || a.employeeId === employeeId),
+     dailyManagerPoints: (data.dailyManagerPoints || []).filter(p => !employeeId && (!managerId || p.managerId === managerId)),
     employees: data.employees.filter(e => !employeeId || e.id === employeeId),
     // Daily product counts concern the whole establishment, without an individual allocation.
     closures: data.closures.map(c => ({ ...c, productTotals: managerId || employeeId ? undefined : c.productTotals })),

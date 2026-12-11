@@ -9,7 +9,7 @@ const admin: Profile = { id: '10000000-0000-4000-8000-000000000001', name: 'Admi
 const manager: Profile = { id: '10000000-0000-4000-8000-000000000002', name: 'Gérant Test', role: 'manager' };
 const password = 'offline-test-password-only';
 const emailFor = (profile: Profile) => `${profile.role}@test.example`;
-function backend(modern = false, { withoutManager = false }: { withoutManager?: boolean } = {}) {
+function backend(modern = false, { withoutManager = false, direct = false }: { withoutManager?: boolean; direct?: boolean } = {}) {
   let data = emptyData(); data.securityVersion = 1;data.dailyCollectionVersion=1;if(!withoutManager)data.connectedManagerVersion=1;
   const profiles: Profile[] = withoutManager ? [admin] : [admin, manager];
   data.employees.push({ id: crypto.randomUUID(), name: 'Rose Test', hiredOn: today(), salary: 30000, status: 'active', phone: '', sponsor: '', color: '#ddd', restDay: 0 });
@@ -17,6 +17,7 @@ function backend(modern = false, { withoutManager = false }: { withoutManager?: 
   if(modern){data.featureVersion=4;data.settings.paymentDelayDays=5;data.employees[0].hiredOn='2026-01-01';Object.assign(data.products[0],{family:'sobebra',pack:24,stockUnit:'bottle',stock:240,price:800,cost:600,casePrice:19200});data.inventoryBaselines=[{productId:data.products[0].id,quantity:240,at:'2026-01-01T00:00:00.000Z'}];}
   if (!withoutManager) data = applyCommand(data, { type: 'manager.entrust', payload: { id: crypto.randomUUID(), date: today(), managerId: manager.id, note: 'Remise initiale', lines: [{ productId: data.products[0].id, quantity: 10 }] } }, admin);
   if(!withoutManager)data.managerLedger.push({id:crypto.randomUUID(),date:today(),managerId:admin.id,kind:'entrust',merchandiseDelta:1000000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Marchandise du compte connecté'});
+  if(direct){Object.assign(data,{dailyControlVersion:1,attendanceStartsOn:today(),dailyReceiptVersion:1,dailyReceiptStartsOn:today(),attendance:[],dailyManagerPoints:[]});for(const entry of data.managerLedger){entry.sobebraDelta=entry.merchandiseDelta;entry.otherDelta=0;}}
   const receipts = new Map<string, Command>();
   const sockets = new Map<WebSocketRoute, { topic: string; join_ref?: string }>();
   let loseNextResponse = false; let rejectNext = false;
@@ -158,6 +159,43 @@ test('a manager cannot open account creation from their account page', async ({ 
   await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Créer un gérant', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Enregistrer un dépôt', exact: true })).toBeEnabled();
+});
+
+test('direct server receipt and family split survive offline reopening and synchronize once', async ({ page, context }) => {
+  const server = backend(true, { direct: true }); await server.attach(context);
+  await page.goto('/'); await signIn(page); await ready(page);
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Enregistrer le point d’une serveuse', exact: true }).click();
+  const individual = page.getByRole('dialog', { name: 'Point d’une serveuse', exact: true });
+  await individual.getByLabel('Situation de la serveuse', { exact: true }).selectOption('worked');
+  await individual.getByLabel('Cash remis (FCFA)', { exact: true }).fill('5000');
+  await individual.getByLabel('Momo remis (FCFA)', { exact: true }).fill('2000');
+  await individual.getByLabel('Manquant (FCFA)', { exact: true }).fill('1000');
+  await individual.getByRole('button', { name: 'Enregistrer et passer à la suivante', exact: true }).click();
+  const point = page.getByRole('dialog', { name: 'Point de la journée', exact: true });
+  await point.getByLabel('Autres produits vendus (FCFA)', { exact: true }).fill('0');
+  await point.getByRole('button', { name: 'Valider le point de la journée', exact: true }).click();
+  await expect(point).toContainText('Point de ce gérant validé');
+  await point.getByRole('button', { name: 'Fermer', exact: true }).last().click();
+  await expect(page.locator('.status-banner').filter({ hasText: '2 opération(s)' })).toBeVisible();
+  expect(server.receipts.size).toBe(0);
+  await page.close();
+  const reopened = await context.newPage(); await reopened.goto('/'); await signIn(reopened, admin, true);
+  await expect(reopened.locator('.status-banner').filter({ hasText: '2 opération(s)' })).toBeVisible();
+  await context.setOffline(false);
+  await reopened.getByRole('button', { name: 'Se reconnecter', exact: true }).click();
+  const login = reopened.getByRole('dialog');
+  await login.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(admin));
+  await login.getByLabel('Mot de passe', { exact: true }).fill(password);
+  await login.getByRole('button', { name: 'Se connecter', exact: true }).click();
+  await expect(reopened.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0, { timeout: 15000 });
+  expect(server.receipts.size).toBe(2);
+  expect(server.data.dailyManagerPoints).toMatchObject([{ total: 8000, sobebra: 8000, other: 0 }]);
+  expect(server.data.managerLedger.filter(l => l.kind === 'sales')).toHaveLength(1);
+  expect(server.data.debts.filter(d => d.kind === 'shortage')).toHaveLength(1);
+  await reopened.reload();
+  await reopened.getByRole('button', { name: 'Point de la journée', exact: true }).click();
+  await expect(reopened.getByRole('dialog')).toContainText('Point de ce gérant validé');
 });
 
 test('works after closing and reopening offline, then synchronizes a dependent repayment and deposit', async ({ page, context }) => {

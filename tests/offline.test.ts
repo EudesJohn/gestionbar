@@ -48,9 +48,10 @@ describe('offline business operations and ordered synchronization', () => {
     expect(result.blocked).toBeUndefined();
     expect(local.products[0].stock).toBe(95);
     expect(local.sheets).toHaveLength(1);
-    expect(local.debts.every(d => d.balance === 0)).toBe(true);
+    expect(local.debts.filter(d => d.kind !== 'credit').every(d => d.balance === 0)).toBe(true);
+    expect(local.debts.find(d => d.kind === 'credit')?.balance).toBe(1000);
     expect(managerBalance(local, manager.id)).toMatchObject({ merchandise: 0, cash: 31000, momo: 5000 });
-    expect(local.payrolls[0].net).toBe(26000);
+    expect(local.payrolls[0].net).toBe(27000);
     expect(local.closures).toHaveLength(1);
     expect(source.products[0].stock).toBe(100); expect(source.sheets).toHaveLength(0);
     expect(projectPending(source, items, admin)).toEqual(result);

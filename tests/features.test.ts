@@ -43,6 +43,9 @@ beforeAll(async () => {
     await db.query('update public.profiles set role=$2 where id=$1', [id, role]);
     const sid = randomUUID(); sessions.set(id, sid); await db.query('insert into auth.sessions(id,user_id) values($1,$2)', [sid, id]);
   }
+  // Exercise the retained legacy workflows before the controlled-entry cutoff.
+  // The direct workflow on and after activation is covered in sql-release.test.
+  await db.exec('update public.bar_settings set attendance_starts_on=public.local_day()+1,daily_receipt_starts_on=public.local_day()+1 where id=1');
   await db.exec('set role authenticated'); await user();
 }, 60000);
 afterAll(async () => { await db?.close(); });
@@ -241,7 +244,7 @@ describe.sequential('new business requirements in PostgreSQL', () => {
   });
   it('regularizes a debt repaid after closure in the next period without double deduction', async () => {
     const eid=await employee(),debt=randomUUID(),jan=randomUUID(),feb=randomUUID();
-    await command('debt.create',{id:debt,employeeId:eid,date:'2026-01-10',kind:'credit',amount:5000,note:'Client Koffi'});
+    await command('debt.create',{id:debt,employeeId:eid,date:'2026-01-10',kind:'shortage',amount:5000,note:'Manquant de la serveuse'});
     await command('payroll.open',{id:jan,employeeId:eid,month:'2026-01'});await command('payroll.close',{id:jan,bonus:0});
     await command('debt.settle',{id:debt,amount:2000,date:'2026-02-02',method:'momo',note:'Règlement après clôture'});
     let data=await snapshot();expect(data.payAdjustments?.find(a=>a.employeeId===eid)).toMatchObject({month:'2026-02',amount:2000,originPeriodId:jan});
@@ -287,7 +290,7 @@ describe.sequential('new business requirements in PostgreSQL', () => {
     const data=await snapshot();expect(data.payAdjustments?.find(a=>a.employeeId===eid)).toMatchObject({month:'2026-06',amount:2000});expect(data.payslips?.find(s=>s.id===slip.id)).toEqual(slip);
   });
   it('regularizes an external repayment after the debt was already covered by a paid salary',async()=>{
-    const eid=await employee(),debt=randomUUID(),period=randomUUID();await command('debt.create',{id:debt,employeeId:eid,date:'2026-06-10',kind:'credit',amount:5000,note:'Dette du client Pascal'});
+    const eid=await employee(),debt=randomUUID(),period=randomUUID();await command('debt.create',{id:debt,employeeId:eid,date:'2026-06-10',kind:'shortage',amount:5000,note:'Manquant de la serveuse'});
     await command('payroll.open',{id:period,employeeId:eid,month:'2026-06'});await command('payroll.close',{id:period,bonus:0});await command('payroll.payment',{id:randomUUID(),periodId:period,amount:25000,date:'2026-07-05',method:'momo'});
     expect((await snapshot()).debts.find(d=>d.id===debt)?.balance).toBe(0);
     const request=randomUUID(),payment={id:debt,amount:5000,date:'2026-07-08',method:'cash',note:'Le client revient régler après la paie'};

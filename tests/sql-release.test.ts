@@ -55,11 +55,11 @@ async function snapshot() {
 }
 
 describe.sequential('complete SQL file for Supabase SQL Editor', () => {
-  it.each([5, 7, 10, 12, 13, 14, 15, 16, 17, 18])('updates a base at migration %i and safely accepts a second execution', async through => {
+  it.each([5, 7, 10, 12, 13, 14, 15, 16, 17, 18, 19])('updates a base at migration %i and safely accepts a second execution', async through => {
     await fixture(through);
     const result = await db!.exec(sql);
     const controls = result.at(-1)!.rows[0] as Record<string, unknown>;
-    expect(controls.resultat).toBe('Livraison SQL 006 a 018 terminee');
+    expect(controls.resultat).toBe('Livraison SQL 006 a 020 terminee');
     for (const [key, value] of Object.entries(controls)) if (key.endsWith('_ok')) expect(value, key).toBe(true);
     await user();
     let data = await snapshot();
@@ -68,6 +68,8 @@ describe.sequential('complete SQL file for Supabase SQL Editor', () => {
     expect(data.pricingVersion).toBe(1);
     expect(data.connectedManagerVersion).toBe(1);
     expect(data.dailyCollectionVersion).toBe(1);
+    expect(data.dailyControlVersion).toBe(1);
+    expect(data.dailyReceiptVersion).toBe(1);
     expect(data.products.find(p => p.id === product)).toMatchObject({ stock: 240, cost: 600, price: 800, pack: 24, family: 'sobebra', stockUnit: 'bottle' });
     const fine = randomUUID(), period = randomUUID();
     await command('debt.create', { id: randomUUID(), employeeId: employee, date: '2026-01-10', kind: 'shortage', amount: 5000, note: 'Manquant historique' });
@@ -113,6 +115,74 @@ describe.sequential('complete SQL file for Supabase SQL Editor', () => {
     await user(manager);
     const managerData = await snapshot();
     expect(managerData.closures[0].productTotals).toMatchObject([{ productId: product, sold: 30, amount: 24000, cost: 0, costAmount: 0 }]);
+  }, 60000);
+
+  it('records direct receipts with explicit shortage and client debt, requires every employee, and debits each family once', async () => {
+    await fixture(18); await db!.exec(sql); await user();
+    const date = (await db!.query<{ date: string }>('select public.local_day()::text as date')).rows[0].date;
+    const absent = randomUUID(), otherProduct = randomUUID();
+    await command('employee.create', { id: absent, name: 'Serveuse absente', hiredOn: date, salary: 45000, phone: '', sponsor: '', color: '#dddddd', restDay: 0 });
+    await command('manager.entrust', { id: randomUUID(), managerId: manager, date, note: 'Stock confié pour le point', lines: [{ productId: product, quantity: 100 }] });
+    await command('product.create', { id: otherProduct, name: 'Autre produit du comptoir', family: 'other', category: 'Autre', pack: 1, stock: 100, price: 500, cost: 200, threshold: 0 });
+    await command('manager.entrust', { id: randomUUID(), managerId: manager, date, note: 'Autres marchandises confiées', lines: [{ productId: otherProduct, quantity: 20 }] });
+    await user(manager); await db!.exec('set role authenticated');
+    const requestId = randomUUID(), sheet = randomUUID();
+    const request = { type: 'day.employee', payload: { id: sheet, date, employeeId: employee, status: 'worked', cash: 10000, momo: 2000, shortage: 1000, clientCredits: [{ client: 'Client Koffi', contact: '97000000', amount: 3000 }] } };
+    await db!.query('select public.apply_command($1,$2::jsonb)', [requestId, JSON.stringify(request)]);
+    const before = await snapshot();
+    expect(before.sheets.find(s => s.id === sheet)).toMatchObject({ entrySource: 'daily_receipt', merchandiseValue: 16000, shortage: 1000, cash: 10000, credit: 3000 });
+    expect(before.managerLedger.filter(l => l.kind === 'sales')).toHaveLength(0);
+    await expect(command('day.finalize', { id: randomUUID(), managerId: manager, date, other: 0 })).rejects.toThrow('chaque serveuse');
+    await command('day.employee', { id: randomUUID(), date, employeeId: absent, status: 'absent', cash: 0, momo: 0, shortage: 0, clientCredits: [] });
+    await expect(command('day.employee', request.payload)).rejects.toThrow('déjà enregistré');
+    const finalizeId = randomUUID(), finalize = { type: 'day.finalize', payload: { id: randomUUID(), date, managerId: manager, other: 3000, note: '' } };
+    await db!.query('select public.apply_command($1,$2::jsonb)', [finalizeId, JSON.stringify(finalize)]);
+    const after = await snapshot();
+    expect(after.dailyManagerPoints).toMatchObject([{ total: 16000, sobebra: 13000, other: 3000, cash: 10000, momo: 2000, shortage: 1000, credit: 3000 }]);
+    expect(after.managerLedger.filter(l => l.kind === 'sales')).toMatchObject([{ merchandiseDelta: -16000, sobebraDelta: -13000, otherDelta: -3000 }]);
+    expect(after.debts.filter(d => d.sheetId === sheet)).toHaveLength(2);
+    expect(after.closures).toHaveLength(1);
+    await db!.query('select public.apply_command($1,$2::jsonb)', [requestId, JSON.stringify(request)]);
+    await db!.query('select public.apply_command($1,$2::jsonb)', [finalizeId, JSON.stringify(finalize)]);
+    expect(await snapshot()).toEqual(after);
+    await expect(command('employee.depart', { id: employee, date, reason: 'Fin du contrat' })).rejects.toThrow('administrateur');
+    await db!.exec('reset role'); await user();
+    await command('manager.entrust', { id: randomUUID(), managerId: manager, date, note: 'Recharge après le point', lines: [{ productId: product, quantity: 10 }] });
+    const recharged = await snapshot();
+    expect(recharged.dailyManagerPoints).toEqual(after.dailyManagerPoints);
+    expect(recharged.managerLedger.filter(l=>l.kind==='entrust').at(-1)).toMatchObject({ merchandiseDelta: 8000, sobebraDelta: 8000, otherDelta: 0 });
+  }, 60000);
+
+  it('holds manager hires for admin approval and applies a fixed 1,000 absence on payroll at 45,000', async () => {
+    await fixture(18); await db!.exec(sql); await user(manager);
+    const hire = randomUUID(), period = randomUUID();
+    await command('employee.create', { id: hire, name: 'Embauche proposée', hiredOn: '2026-01-01', salary: 45000, phone: '', sponsor: '', color: '#dddddd', restDay: 0 });
+    await expect(command('employee.approve', { id: hire, hiredOn: '2026-01-01', salary: 45000 })).rejects.toThrow('administrateur');
+    await user();
+    expect((await snapshot()).employees.find(e=>e.id===hire)).toMatchObject({ approvalStatus: 'pending', salary: 0 });
+    await expect(command('payroll.open', { id: period, employeeId: hire, month: '2026-03' })).rejects.toThrow();
+    await command('employee.approve', { id: hire, hiredOn: '2026-01-01', salary: 45000 });
+    await db!.query("update public.bar_settings set attendance_starts_on='2026-03-01',daily_receipt_starts_on='2026-03-01' where id=1");
+    await db!.query("update public.employees set approved_at='2026-03-01T00:00:00Z' where id=$1", [hire]);
+    await command('day.employee', { id: randomUUID(), date: '2026-03-03', employeeId: hire, status: 'absent', cash: 0, momo: 0, shortage: 0, clientCredits: [] });
+    for (let day = 1; day <= 31; day++) if (day !== 3) await command('attendance.record', { id: randomUUID(), date: `2026-03-${String(day).padStart(2, '0')}`, employeeId: hire, status: day % 7 === 1 ? 'rest' : 'worked' });
+    await command('payroll.open', { id: period, employeeId: hire, month: '2026-03' });
+    await command('payroll.close', { id: period, bonus: 0 });
+    const data = await snapshot();
+    expect(data.payPeriods?.find(p=>p.id===period)).toMatchObject({ base: 44000, dailyAbsenceDays: 1, dailyAbsenceAmount: 1000, net: 44000 });
+    expect(data.payslips?.find(s=>s.periodId===period)?.snapshot.attendance).toContainEqual(expect.objectContaining({ status: 'absent', date: '2026-03-03' }));
+  }, 60000);
+
+  it('excludes client debts from new payroll reservations without changing their trace or balance', async () => {
+    await fixture(18); await db!.exec(sql); await user();
+    const clientDebt = randomUUID(), shortage = randomUUID(), period = randomUUID();
+    await command('debt.create', { id: clientDebt, employeeId: employee, date: '2026-01-10', kind: 'credit', amount: 5000, note: 'Client Koffi 97000000' });
+    await command('debt.create', { id: shortage, employeeId: employee, date: '2026-01-10', kind: 'shortage', amount: 2000, note: 'Manquant déclaré' });
+    await command('payroll.open', { id: period, employeeId: employee, month: '2026-01' });
+    await command('payroll.close', { id: period, bonus: 0 });
+    const data = await snapshot();
+    expect(data.payPeriods?.find(p => p.id === period)).toMatchObject({ net: 28000, deductions: 2000, reservations: [{ debtId: shortage, amount: 2000 }] });
+    expect(data.debts.find(d => d.id === clientDebt)).toMatchObject({ balance: 5000, employeeId: employee });
   }, 60000);
 
   it('rolls back preceding stages and the stock conversion if an intermediate stage is incomplete', async () => {

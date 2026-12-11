@@ -4,11 +4,12 @@ import { lineAmount } from './business';
 import { reportAggregates, sumReportRows } from './reports';
 import type { ReportAggregate } from './reports';
 import { dateLabel } from './format';
+import { attendanceLabels, attendanceRoster } from './attendance';
 
 type Cell = string | number;
 export interface ReportSection { title: string; headers: string[]; rows: Cell[][]; total?: Cell[] }
 export interface ReportOptions { from: string; to: string; title?: string; scope?: string; includeCosts?: boolean }
-const kindLabels = { entrust: 'Marchandise confiée', sales: 'Produits pris / vente', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Remboursement', reversal: 'Annulation' };
+const kindLabels = { entrust: 'Marchandise confiée', sales: 'Produits pris / vente', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Remboursement', reversal: 'Annulation', family_allocation: 'Répartition Sobebra / autres' };
 const debtLabels = { shortage: 'Manquant', credit: 'Crédit client', advance: 'Avance', other: 'Autre retenue' };
 
 export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profile[], range: ReportOptions): ReportSection[] {
@@ -27,6 +28,19 @@ export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profi
     ['Dépenses justifiées (FCFA)', totals.expense], ['Crédits clients initiaux (FCFA)', totals.credit], ['Manquants initiaux (FCFA)', totals.shortage],
     ['Marchandise confiée, nette des annulations (FCFA)', overall.entrusted], ['Dépôts au promoteur, nets des annulations (FCFA)', overall.deposits], ['Remboursements sur les comptes gérants (FCFA)', overall.repayments],
   ] }];
+  const attendance = (data.attendance || []).filter(a => inRange(a.date));
+  if (attendance.length) {
+    const dates = [...new Set(attendance.map(a => a.date))].sort();
+    const rows = dates.flatMap(date => attendanceRoster(data, date).map(employee => {
+      const a = attendance.find(row => row.date === date && row.employeeId === employee.id);
+      const t = summary(sheets.filter(s => s.date === date && s.employeeId === employee.id));
+      return [date, employee.name, a ? attendanceLabels[a.status] : 'À renseigner', t.cash, t.momo, t.shortage, t.credit, t.sales, a?.status === 'absent' ? 1000 : 0];
+    }));
+    sections.push({ title: 'Fiche journalière — toutes les serveuses', headers: ['Date', 'Serveuse', 'Situation', 'Cash remis', 'Momo', 'Manquant', 'Dettes clients', 'Total déclaré', 'Retenue absence'], rows,
+      total: ['TOTAL', '', '', ...[3, 4, 5, 6, 7, 8].map(i => sum(rows, i))] });
+  }
+  const familyPoints = (data.dailyManagerPoints || []).filter(p => inRange(p.date)).map(p => [p.date, managerName(p.managerId), p.sobebra, p.other, p.total, p.cash, p.momo, p.shortage, p.credit]);
+  if (familyPoints.length) sections.push({ title: 'Répartition quotidienne Sobebra / Autres produits', headers: ['Date', 'Gérant', 'Sobebra', 'Autres produits', 'Total inchangé', 'Cash remis', 'Momo', 'Manquants', 'Dettes clients'], rows: familyPoints, total: ['TOTAL', '', ...[2, 3, 4, 5, 6, 7, 8].map(i => sum(familyPoints, i))] });
   for (const [title, rows] of [['Totaux par serveuse', aggregates.employees], ['Totaux par gérant', aggregates.managers], ['Totaux par jour', aggregates.days]] as const) {
     const ledgerColumns = title !== 'Totaux par serveuse';
     const extend = (r: ReportAggregate) => [...financialRow(r), ...(ledgerColumns ? [r.entrusted, r.deposits, r.repayments] : [])];
@@ -49,16 +63,16 @@ export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profi
   const repayments = data.settlements.filter(s => inRange(s.date)).map(s => { const debt = data.debts.find(d => d.id === s.debtId); return [s.date, debt ? employeeName(debt.employeeId) : 'Historique', debt ? debtLabels[debt.kind] : '', s.method === 'cash' ? 'Cash' : s.method === 'momo' ? 'Mobile Money' : s.method === 'payroll' ? 'Retenue salaire' : 'Annulation', s.note || debt?.note || '', s.amount]; });
   sections.push({ title: 'Règlements des dettes pendant la période', headers: ['Date du règlement', 'Serveuse', 'Nature', 'Mode', 'Référence', 'Montant'], rows: repayments, total: ['TOTAL (tous modes)', '', '', '', '', sum(repayments, 5)] });
   const ledger = data.managerLedger.filter(l => inRange(l.date));
-  const ledgerRows = ledger.map(l => [l.date, managerName(l.managerId), kindLabels[l.kind], l.note, l.merchandiseDelta, l.cashDelta, l.momoDelta, l.employeeDebt, l.sheetId || '', l.reversalOf || '']);
-  sections.push({ title: 'Journal complet des comptes gérants — mouvements signés', headers: ['Date', 'Gérant', 'Opération', 'Référence / motif', 'Marchandise Δ', 'Cash Δ', 'Momo Δ', 'Dette serveuse Δ', 'Fiche liée', 'Écriture annulée'], rows: ledgerRows, total: ['TOTAL DES MOUVEMENTS', '', '', '', sum(ledgerRows, 4), sum(ledgerRows, 5), sum(ledgerRows, 6), sum(ledgerRows, 7), '', ''] });
+  const ledgerRows = ledger.map(l => [l.date, managerName(l.managerId), kindLabels[l.kind], l.note, l.merchandiseDelta, l.sobebraDelta||0, l.otherDelta||0, l.cashDelta, l.momoDelta, l.employeeDebt, l.sheetId || '', l.reversalOf || '']);
+  sections.push({ title: 'Journal complet des comptes gérants — mouvements signés', headers: ['Date', 'Gérant', 'Opération', 'Référence / motif', 'Marchandise Δ', 'Sobebra Δ', 'Autres produits Δ', 'Cash Δ', 'Momo Δ', 'Manquants / clients Δ', 'Fiche liée', 'Écriture annulée'], rows: ledgerRows, total: ['TOTAL DES MOUVEMENTS', '', '', '', sum(ledgerRows, 4), sum(ledgerRows, 5), sum(ledgerRows, 6), sum(ledgerRows, 7), sum(ledgerRows, 8), sum(ledgerRows, 9), '', ''] });
   const managerIds = [...new Set(data.managerLedger.filter(l => l.date <= range.to).map(l => l.managerId))];
   const balances = managerIds.map(id => {
     const account = data.managerLedger.filter(l => l.managerId === id);
-    const sumAt = (before: boolean) => account.filter(l => before ? l.date < range.from : l.date <= range.to).reduce((t, l) => [t[0] + l.merchandiseDelta, t[1] + l.cashDelta, t[2] + l.momoDelta], [0, 0, 0]);
+     const sumAt = (before: boolean) => account.filter(l => before ? l.date < range.from : l.date <= range.to).reduce((t, l) => [t[0] + l.merchandiseDelta, t[1] + (l.sobebraDelta||0), t[2] + (l.otherDelta||0), t[3] + l.cashDelta, t[4] + l.momoDelta], [0, 0, 0, 0, 0]);
     const start = sumAt(true), end = sumAt(false);
-    return [managerName(id), ...start, ...end, end.reduce((a, b) => a + b, 0)];
+     return [managerName(id), ...start, ...end, end[0] + end[3] + end[4]];
   });
-  sections.push({ title: 'Soldes gérants au début et à la fin de la période', headers: ['Gérant', 'Marchandise début', 'Cash début', 'Momo début', 'Marchandise fin', 'Cash fin', 'Momo fin', 'Valeur totale fin'], rows: balances, total: ['TOTAL', ...[1, 2, 3, 4, 5, 6, 7].map(i => sum(balances, i))] });
+   sections.push({ title: 'Soldes gérants au début et à la fin de la période', headers: ['Gérant', 'Marchandise début', 'Sobebra début', 'Autres produits début', 'Cash début', 'Momo début', 'Marchandise fin', 'Sobebra fin', 'Autres produits fin', 'Cash fin', 'Momo fin', 'Valeur totale fin'], rows: balances, total: ['TOTAL', ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(i => sum(balances, i))] });
   const custody = ledger.flatMap(l => (l.lines || []).map(line => { const sign=l.kind==='reversal'?-1:1;return [l.date, managerName(l.managerId), kindLabels[l.kind], data.products.find(p => p.id === line.productId)?.name || 'Produit archivé', sign*line.quantity, line.stockUnit === 'case' ? 'Casiers' : 'Bouteilles / unités', line.price, line.priceQuantity || 1, line.casePrice || '', sign*(line.amount ?? line.quantity * line.price)]; }));
   sections.push({ title: 'Détail des marchandises confiées et écritures inverses', headers: ['Date', 'Gérant', 'Opération', 'Produit', 'Quantité signée', 'Unité conservée', 'Prix du tarif', 'Quantité du tarif', 'Prix casier', 'Valeur signée de la ligne'], rows: custody,total:['TOTAL NET','','','','','','','','',sum(custody,9)] });
   const inventories = data.managerInventories.filter(i => inRange(i.date)).map(i => [i.date, managerName(i.managerId), i.expected, i.actual, i.gap, i.note]);

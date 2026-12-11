@@ -1,0 +1,52 @@
+# Complément client — point quotidien et responsabilité du gérant
+
+Ce complément précise le parcours demandé dans le nouvel audio. Il remplace, pour les nouvelles journées après activation, la saisie préalable des montants de produits pris par chaque serveuse.
+
+## Parcours retenu
+
+1. Le gérant ouvre **Enregistrer le point d’une serveuse** et sélectionne son nom.
+2. Il indique **A travaillé**, **Repos** ou **N’a pas travaillé**. Toutes les serveuses approuvées doivent être renseignées.
+3. Pour celles qui ont travaillé, il saisit **cash remis**, **Momo**, **manquant**, puis les éventuelles **dettes clients** avec nom, numéro et montant.
+4. Il enregistre et passe à la suivante. Un point à zéro reste autorisé ; le système ne déduit pas une absence d’un chiffre nul.
+5. Après la dernière, il saisit la valeur des **Autres produits vendus**. Le reste du total est classé en **Sobebra**.
+6. Il valide et télécharge la fiche journalière imprimable, avec tous les noms, les situations et les totaux.
+
+## Calculs et responsabilités
+
+- Total déclaré d’une serveuse = cash + Momo + manquant saisi + dettes clients.
+- Manquant : dette de la serveuse, intégrée aux retenues de salaire selon les paramètres existants.
+- Dette client : le lien à la serveuse permet le suivi de la vente ; le client doit l’argent. Elle est exclue des nouvelles retenues sur salaire.
+- Absence **N’a pas travaillé** : retenue fixe de **1 000 FCFA par jour**. Les absences ou mises à pied déjà enregistrées ne font pas compter deux fois le même jour.
+- Repos : un jour par semaine au jour habituel, sans la retenue d’absence.
+- Sobebra du jour = total du point − autres produits du jour. Le classement conserve les sommes de cash et Momo réellement remises.
+- Validation : débit unique des deux comptes de marchandises du gérant. Les sommes encaissées ont déjà été enregistrées dans les points individuels.
+- Remise de marchandises : augmente les comptes concernés. Dépôt au promoteur : retire les fonds encaissés, sans créer de vente et sans déduire une seconde fois la marchandise.
+
+Exemple : **2 000 000 FCFA confiés**, point de **900 000 FCFA** → **1 100 000 FCFA** de marchandise restante. Une nouvelle remise augmente ce solde.
+
+## Personnel et historique
+
+Le gérant peut proposer une embauche. L’administrateur confirme le salaire et la prise de service avant l’intégration à l’effectif. Seul l’administrateur peut enregistrer une fin de contrat. Les anciennes fiches, dettes, paies et bulletins restent conservés.
+
+Les anciennes prises en attente sont terminées par le parcours historique. Le nouveau contrôle commence à l’installation ; il ne fabrique aucune absence sur les journées antérieures.
+
+## Livraison technique
+
+Les migrations 019 et 020 sont regroupées avec les précédentes dans **supabase/livraison_complete.sql**. La génération et les tests locaux ne modifient pas la base distante. Le déploiement et l’application de cette nouvelle livraison sont des étapes distinctes.
+
+## Vérifications locales
+
+- `npm test` : **171 tests réussis dans 17 fichiers**, dont les scénarios PostgreSQL, les droits et les rejouements sans doublon.
+- `npm run test:e2e -- --workers=2` : **22 parcours réussis** ; saisie directe, absence, répartition des familles, export et impression sont couverts.
+- `npm run test:offline` : **13 parcours réussis**, dont une saisie individuelle suivie du point, conservée après fermeture puis synchronisée une seule fois.
+- PDF journalier contrôlé : noms, situations, montants, totaux et répartition présents ; **une page** sur l’exemple de huit serveuses. Les listes plus longues peuvent utiliser plusieurs pages.
+- Manuel et guide HTML/PDF régénérés ; fichier SQL généré identique aux migrations sources.
+- `npm run build` : compilation TypeScript, bundle Vite et génération PWA réussis.
+
+Les nouvelles règles ne réécrivent pas les bulletins déjà validés. Les dettes clients éventuellement retenues sur une ancienne paie restent dans son historique ; une régularisation explicite est nécessaire si l’administrateur doit les corriger.
+
+## Publication du 11 décembre 2026
+
+L’utilisateur a demandé le déploiement de cette version. Le contrôle distant du **11 décembre 2026 à 15:22 UTC** confirme les migrations 019 et 020 déjà installées : `dailyControlVersion = 1`, `dailyReceiptVersion = 1`, registre des présences, statut d’approbation des embauches, mouvements par famille et points quotidiens des gérants disponibles. Aucune ancienne prise n’est en attente. Ce contrôle a seulement lu les données ; l’agent n’a pas exécuté le SQL ni créé d’opération métier.
+
+Les 171 tests et la compilation ont été exécutés à nouveau avant publication. La cible est le projet Vercel **gestionbar**, lié au dépôt **EudesJohn/gestionbar**, branche **main**, avec l’adresse **https://gestionbar-amber.vercel.app**. L’identifiant du déploiement et les contrôles après publication sont conservés dans les preuves locales `.local/daily-receipts-release.json` et `.local/daily-receipts-verification.json`.

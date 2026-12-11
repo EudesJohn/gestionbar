@@ -6,7 +6,12 @@ export interface Employee {
   id: string; name: string; phone: string; sponsor: string; hiredOn: string;
   salary: number; status: 'active' | 'departed'; departedOn?: string; departureReason?: string;
   color: string; restDay: number; paymentDelayDays?: number | null;
+  approvalStatus?: 'approved' | 'pending' | 'rejected'; requestedBy?: string; approvedBy?: string;
+  approvedAt?: string; rejectionReason?: string; attendanceFrom?: string;
 }
+export type AttendanceStatus = 'worked' | 'rest' | 'absent';
+export interface Attendance { id: string; employeeId: string; date: string; status: AttendanceStatus; author: string; createdAt: string; reason?: string }
+export interface AttendanceInput { employeeId: string; status: AttendanceStatus }
 export interface Product {
   id: string; name: string; category: 'Locale' | 'Importée' | 'Sans alcool' | 'Autre';
   pack: number; cost: number; price: number; threshold: number; stock: number;
@@ -26,6 +31,8 @@ export interface Sheet {
   managerAssignment?: 'connected';
   collectionStatus?: 'pending' | 'recorded';
   collectionSheetId?: string;
+  sobebraValue?: number; otherValue?: number;
+  entrySource?: 'daily_receipt';
 }
 export interface Debt {
   id: string; employeeId: string; date: string; kind: DebtKind;
@@ -44,11 +51,14 @@ export interface Audit { id: string; date: string; actor: string; action: string
 export interface ProductSalesEntry { productId: string; name?: string; date?: string; sold: number; casesSold?: number; price: number; priceQuantity?: number; cost: number; casePrice?: number | null; amount: number; costAmount?: number }
 export interface DailyProductTotal extends ProductSalesEntry { name: string }
 export interface Closure { id: string; date: string; closedAt: string; note: string; productTotals?: DailyProductTotal[] }
+export interface DailyManagerPoint { id: string; managerId: string; date: string; total: number; sobebra: number; other: number; cash: number; momo: number; shortage: number; credit: number; note: string; createdAt: string }
+export interface DailyEmployeeInput { id: string; date: string; employeeId: string; status: AttendanceStatus; cash: number; momo: number; shortage: number; clientCredits: ClientCredit[] }
 export interface CustodyLine { productId: string; quantity: number; price: number; priceQuantity?: number; stockUnit: 'case' | 'bottle'; pack?: number; casePrice?: number | null; amount?: number }
 export interface ManagerEntry {
-  id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'collection' | 'deposit' | 'repayment' | 'reversal';
+  id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'collection' | 'deposit' | 'repayment' | 'reversal' | 'family_allocation';
   merchandiseDelta: number; cashDelta: number; momoDelta: number; employeeDebt: number;
   note: string; sheetId?: string; reversalOf?: string; lines?: CustodyLine[];
+  sobebraDelta?: number; otherDelta?: number;
 }
 export interface ManagerInventory { id: string; managerId: string; date: string; expected: number; actual: number; gap: number; note: string }
 export interface Settings {
@@ -65,10 +75,10 @@ export interface UnpaidAbsence { id: string; employeeId: string; startsOn: strin
 export interface PayAdjustment { id: string; employeeId: string; month: string; amount: number; reason: string; sourceId: string; originPeriodId?: string }
 export interface PayReservation { debtId: string; amount: number; repaidExternally: number; settled: number;recoveredAfterPayment?:number; kind: DebtKind | 'fine'; note: string }
 export interface DebtRecovery {id:string;debtId:string;periodId:string;amount:number;date:string;method:'cash'|'momo';note:string}
-export interface PayPeriod { id: string; employeeId: string; month: string; startsOn: string; endsOn: string; scheduledOn: string; delayDays: number; status: 'open' | 'closed'; monthlySalary: number; base: number; bonus: number; daysWorked: number; unpaidDays: number; suspensionDays: number; deductions: number; adjustments: number; net: number; closedAt?: string; reservations: PayReservation[]; adjustmentIds: string[] }
+export interface PayPeriod { id: string; employeeId: string; month: string; startsOn: string; endsOn: string; scheduledOn: string; delayDays: number; status: 'open' | 'closed'; monthlySalary: number; base: number; bonus: number; daysWorked: number; unpaidDays: number; suspensionDays: number; deductions: number; adjustments: number; net: number; closedAt?: string; reservations: PayReservation[]; adjustmentIds: string[]; dailyAbsenceDays?: number; dailyAbsenceAmount?: number }
 export interface SalaryPayment { id: string; periodId: string; amount: number; date: string; method: 'cash' | 'momo'; author: string }
 export interface PayCorrection { id: string; periodId: string; previousSlipId: string; reversalAmount: number; replacementAmount: number; reason: string; createdAt: string }
-export interface PayslipSnapshot { employee: Employee; period: PayPeriod; effectiveNet: number; paid: number; remaining: number; actualPaidOn?: string; payments: SalaryPayment[]; sales: number; cash: number; momo: number; debts: Debt[]; paidHistory: { period: string; amount: number; date: string }[]; corrections: PayCorrection[]; adjustmentDetails: PayAdjustment[];organization?:{barName:string;location:string};punishments?:Punishment[] }
+export interface PayslipSnapshot { employee: Employee; period: PayPeriod; effectiveNet: number; paid: number; remaining: number; actualPaidOn?: string; payments: SalaryPayment[]; sales: number; cash: number; momo: number; debts: Debt[]; paidHistory: { period: string; amount: number; date: string }[]; corrections: PayCorrection[]; adjustmentDetails: PayAdjustment[];organization?:{barName:string;location:string};punishments?:Punishment[]; attendance?: Attendance[] }
 export interface StockReversal { id:string;receiptId?:string;inventoryId?:string;reason:string;date:string }
 export interface Payslip { id: string; number: string; periodId: string; previousSlipId?: string; reason: string; createdAt: string; snapshot: PayslipSnapshot }
 export interface Data {
@@ -80,6 +90,8 @@ export interface Data {
   pricingVersion?: number;
   connectedManagerVersion?: number;
   dailyCollectionVersion?: number;
+  dailyControlVersion?: number; attendanceStartsOn?: string; attendance?: Attendance[];
+  dailyReceiptVersion?: number; dailyReceiptStartsOn?: string; dailyManagerPoints?: DailyManagerPoint[];
   employees: Employee[]; products: Product[]; sheets: Sheet[]; debts: Debt[];
   settlements: Settlement[]; movements: Movement[]; payrolls: Payroll[];
   audit: Audit[]; closures: Closure[]; settings: Settings;
@@ -91,8 +103,13 @@ export interface Data {
   debtRecoveries?:DebtRecovery[];
 }
 export type Command =
-  | { type: 'sheet.issue'; payload: { id: string; date: string; employeeId: string; merchandiseValue: number } }
+  | { type: 'day.employee'; payload: DailyEmployeeInput }
+  | { type: 'day.finalize'; payload: { id: string; date: string; managerId: string; other: number; note: string } }
+  | { type: 'sheet.issue'; payload: { id: string; date: string; employeeId: string; merchandiseValue: number; sobebraValue?: number; otherValue?: number } }
   | { type: 'employee.create'; payload: Employee }
+  | { type: 'employee.approve'; payload: { id: string; salary: number; hiredOn: string } }
+  | { type: 'employee.reject'; payload: { id: string; reason: string } }
+  | { type: 'attendance.correct'; payload: { id: string; status: AttendanceStatus; reason: string } }
   | { type: 'employee.depart'; payload: { id: string; date: string; reason: string } }
   | { type: 'employee.salary'; payload: { id: string; salary: number } }
   | { type: 'product.create'; payload: Product }
@@ -115,12 +132,13 @@ export type Command =
   | { type: 'debt.create'; payload: Debt }
   | { type: 'debt.settle'; payload: { id: string; amount: number; method: 'cash' | 'momo'; note: string; date: string } }
   | { type: 'payroll.pay'; payload: { employeeId: string; month: string; bonus: number } }
-  | { type: 'day.close'; payload: { date: string; note: string; productTotals?: { productId: string; sold: number; casesSold: number }[]; collections?: SheetCollection[] } }
+  | { type: 'day.close'; payload: { date: string; note: string; productTotals?: { productId: string; sold: number; casesSold: number }[]; collections?: SheetCollection[]; attendance?: AttendanceInput[] } }
   | { type: 'day.products'; payload: { date: string; productTotals: { productId: string; sold: number; casesSold: number }[] } }
   | { type: 'settings.update'; payload: Settings }
   | { type: 'profile.role'; payload: { id: string; role: Role } }
   | CustodyCommand;
 export type CustodyCommand =
+  | { type: 'manager.allocate'; payload: { id: string; managerId: string; date: string; expected: number; sobebra: number; other: number; note: string } }
   | { type: 'manager.entrust'; payload: { id: string; managerId: string; date: string; lines: { productId: string; quantity: number }[]; note: string } }
   | { type: 'manager.deposit'; payload: { id: string; managerId: string; date: string; amount: number; method: 'cash' | 'momo'; note: string } }
   | { type: 'manager.inventory'; payload: { id: string; managerId: string; date: string; actual: number; note: string } }

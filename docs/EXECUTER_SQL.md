@@ -1,15 +1,15 @@
 # Fichier SQL unique de cette livraison
 
 Le seul fichier à exécuter est [supabase/livraison_complete.sql](../supabase/livraison_complete.sql).
-Il contient toutes les modifications des migrations 006 à 018, dans un bloc transactionnel. Il reconnaît les étapes déjà installées. Il n’est pas nécessaire de copier les migrations séparément.
+Il contient toutes les modifications des migrations 006 à 020, dans un bloc transactionnel. Il reconnaît les étapes déjà installées. Il n’est pas nécessaire de copier les migrations séparément.
 
 ## Exécution
 
 1. Synchroniser les opérations en attente des appareils et fermer les anciennes sessions pendant la mise à jour.
 2. Dans le projet Supabase existant de Comptoir, ouvrir **SQL Editor → New query**, avec le rôle `postgres`.
 3. Copier **tout** `supabase/livraison_complete.sql` et l’exécuter en une seule requête. Aucune variable n’est à remplacer.
-4. Le dernier résultat doit indiquer **Livraison SQL 006 a 018 terminee**, avec tous les contrôles `_ok` à `true`.
-5. Se reconnecter à l’application publiée. La fiche doit proposer la serveuse et le montant des produits pris ; le nom du gérant connecté est affiché automatiquement.
+4. Le dernier résultat doit indiquer **Livraison SQL 006 a 020 terminee**, avec tous les contrôles `_ok` à `true`.
+5. Publier puis ouvrir l’application actualisée. Le gérant voit les soldes Sobebra et Autres produits ; le point quotidien demande la situation de toutes les serveuses.
 
 Le fichier vise la base existante du projet, dont les migrations 001 à 005 sont déjà installées. Ces prérequis sont contrôlés avant tout changement. Une base partiellement installée provoque un refus et l’annulation de toute la transaction. Ce script n’est pas une réinitialisation de base et ne crée aucun compte, mot de passe ou jeu de démonstration.
 
@@ -21,6 +21,13 @@ Le fichier vise la base existante du projet, dont les migrations 001 à 005 sont
 - Plusieurs prises de marchandise pour une même serveuse et une même date.
 - Point de journée par serveuse et gérant : cash, Mobile Money, dépenses justifiées, clients à crédit et manquant calculé. Les encaissements sont enregistrés une seule fois pour toutes les prises d’un point.
 - Point de chaque gérant indépendant ; la dernière validation des comptes ferme la journée entière.
+- Pointage quotidien obligatoire à partir de l’installation, sans créer rétroactivement d’absences ; chaque journée d’absence déclarée entraîne 1 000 FCFA de retenue sur le salaire.
+- Demandes d’embauche faites par le gérant et soumises à l’approbation de l’administrateur ; débauchage réservé à l’administrateur.
+- Suivi distinct de la marchandise à charge pour Sobebra et Autres produits, avec répartition initiale des soldes historiques par l’administrateur.
+- À partir de l’installation de 020 : saisie directe de chaque serveuse (cash, Momo, manquant saisi, dettes clients avec nom et numéro), sans prise préalable de marchandise. Les anciennes prises en attente restent rapprochables par leur parcours historique.
+- La dernière étape exige la valeur des autres produits vendus ; Sobebra est calculé par différence. Un seul débit de marchandise par gérant et date est enregistré, sans nouvelle recette et sans attendre l’approbation d’un dépôt.
+- Les nouvelles retenues de paie excluent les dettes clients. Les anciennes périodes et leurs bulletins ne sont pas réécrits. Le suivi des clients reste lié à la serveuse ayant vendu.
+- Fiche journalière PDF compacte et rapports complets contenant aussi les repos et les absences.
 - Complément unique des quantités de produits après le point, sans modifier les encaissements ni les métadonnées de la clôture.
 - Dépôts et comptages en valeur possibles après le point ; l’argent peut ainsi être déposé une fois qu’il a été reçu.
 - Permissions, contrôle des rôles, demandes idempotentes, audit et coûts d’achat réservés à l’administrateur.

@@ -20,11 +20,13 @@ Une erreur de livraison ou de comptage se corrige par **Corriger par annulation*
 
 ## Enregistrer la journée
 
-Dans **Fiche du jour**, créez une fiche par serveuse et par date. Ajoutez les produits puis les quantités **reçues** et **vendues**. Le **reste** se calcule automatiquement et reste disponible en stock. Pour Sobebra, indiquez les casiers vendus au tarif casier si ce tarif diffère de celui des bouteilles.
+Dans **Fiche du jour**, choisissez **Enregistrer le point d’une serveuse**. Sélectionnez son nom et sa situation. Pour **A travaillé**, recopiez son **cash remis**, son **Momo** et son **manquant**, avec 0 si le point est bon. Ajoutez, si nécessaire, les dettes clients : nom, numéro et montant. Le total est la somme de ces quatre postes. Il n’est plus nécessaire de saisir les prises de marchandises au préalable.
 
-Renseignez le cash, le Momo, les dépenses justifiées et les crédits clients. Le manquant se calcule sur les ventes, après déduction des montants remis ou justifiés. Il alimente automatiquement les dettes de la serveuse.
+Enregistrez puis passez à la suivante. Chaque serveuse approuvée doit être renseignée. Une absence **N’a pas travaillé** retire **1 000 FCFA par jour**, quel que soit le salaire mensuel ; le repos habituel reste payé, à raison d’un jour par semaine. Le manquant saisi alimente sa dette et ses retenues. Une dette client reste liée à la serveuse pour le suivi, mais est exclue des nouvelles retenues de paie. Le pointage ne crée aucune absence rétroactive.
 
-Le **Compte du gérant** suit la responsabilité de la marchandise et les fonds remis. Une remise au gérant n’est pas une vente. Un dépôt au promoteur n’est pas une nouvelle recette.
+Après la dernière serveuse, indiquez la valeur des **Autres produits vendus**. Pour un total de **1 000 000 FCFA** dont **300 000 FCFA** d’autres produits, l’application classe **700 000 FCFA** en Sobebra et **300 000 FCFA** en autres produits. Le cash et le Momo réellement remis restent conservés et le total ne change pas. Validez puis téléchargez **Fiche journalière PDF** pour imprimer tous les noms, montants et situations. Les quantités par produit peuvent être complétées une seule fois après le point.
+
+Le **Compte du gérant** suit la responsabilité de la marchandise et les fonds remis. Le tableau de bord présente les soldes **Sobebra** et **Autres produits**. La validation quotidienne les diminue immédiatement selon cette répartition ; une nouvelle remise les augmente. L’administrateur répartit le solde initial non classé à partir d’un inventaire réel. Une remise au gérant n’est pas une vente. Un dépôt au promoteur retire seulement l’argent déjà encaissé. Les anciennes prises restent consultables selon leurs règles historiques.
 
 ## Consulter les ventes et les gains
 

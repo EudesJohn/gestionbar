@@ -1,20 +1,14 @@
 import { expect, test } from '@playwright/test';
 
-test('take and daily point amounts start empty and can be cleared, retyped and saved with no Mobile Money', async ({ page }) => {
+test('direct receipt amounts start empty and can be cleared, retyped and saved with no Mobile Money', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Enregistrer une prise', exact: true }).click();
+  await page.getByRole('button', { name: 'Enregistrer le point d’une serveuse', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Montant total des produits pris (FCFA)', { exact: true })).toHaveValue('');
-  await expect(dialog.getByLabel('Cash remis', { exact: true })).toHaveCount(0);
   await dialog.getByLabel('Serveuse', { exact: true }).selectOption({ label: 'Rose Akakpo' });
-  await dialog.getByLabel('Montant total des produits pris (FCFA)', { exact: true }).fill('1000');
-  await dialog.getByRole('button', { name: 'Enregistrer les produits pris', exact: true }).click();
-  await expect(dialog).not.toBeVisible();
-  await page.getByRole('button', { name: 'Point de la journée', exact: true }).click();
-  const point=page.getByRole('dialog',{name:'Point de la journée',exact:true});
-  const cash = point.getByLabel('Cash rapporté par Rose Akakpo (FCFA)', { exact: true });
-  const momo = point.getByLabel('Mobile Money rapporté par Rose Akakpo (FCFA)', { exact: true });
-  for (const input of [cash,momo,point.getByLabel('Dépenses de Rose Akakpo (FCFA)',{exact:true})]) await expect(input).toHaveValue('');
+  await dialog.getByLabel('Situation de la serveuse', { exact: true }).selectOption('worked');
+  const cash = dialog.getByLabel('Cash remis (FCFA)', { exact: true });
+  const momo = dialog.getByLabel('Momo remis (FCFA)', { exact: true });
+  for (const input of [cash,momo,dialog.getByLabel('Manquant (FCFA)',{exact:true})]) await expect(input).toHaveValue('');
   await cash.pressSequentially('1200');
   await expect(cash).toHaveValue('1200');
   await cash.fill('');
@@ -28,10 +22,10 @@ test('take and daily point amounts start empty and can be cleared, retyped and s
   await cash.press('Backspace');
   await expect(cash).toHaveValue('');
   await cash.pressSequentially('1000');
-  await expect(point.locator('.calculation-result').filter({ hasText: 'Manquant de Rose Akakpo' })).toContainText('0 FCFA');
-  await point.getByRole('button', { name: 'Enregistrer le point de la journée', exact: true }).click();
-  await expect(point).not.toBeVisible();
-  await expect(page.getByRole('status')).toContainText('Point de la journée enregistré');
+  await expect(dialog.locator('.calculation-result')).toContainText('1 000 FCFA');
+  await dialog.getByRole('button', { name: 'Enregistrer et passer à la suivante', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Point de la serveuse enregistré');
+  await expect(dialog.getByLabel('Serveuse', { exact: true })).toContainText('Nadège Ahouansou');
 });
 
 test('product prices start empty while positive price validation and calculated case prices still work', async ({ page }) => {

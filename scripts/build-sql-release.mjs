@@ -59,6 +59,8 @@ const stages = [
   { file: '202612100016_product_lot_prices.sql' },
   { file: '202612100017_connected_sheet_manager.sql' },
   { file: '202612100018_daily_collection_and_repeat_issues.sql', installed: [column('daily_sheets','collection_status'),column('daily_sheets','collection_sheet_id'),routine('apply_command_pre_018(uuid,jsonb)'),routine('get_snapshot_pre_018()')] },
+  { file: '202612110019_daily_control_employee_approval_and_manager_families.sql', installed: [table('attendance_records'), column('bar_settings','attendance_starts_on'), column('employees','approval_status'), column('manager_ledger','sobebra_delta'), column('manager_ledger','other_delta'), routine('apply_command_pre_019(uuid,jsonb)'), routine('get_snapshot_pre_019()')] },
+  { file: '202612110020_direct_daily_receipts.sql', installed: [table('manager_daily_points'), column('bar_settings','daily_receipt_starts_on'), column('daily_sheets','entry_source'), routine('apply_command_pre_020(uuid,jsonb)'), routine('get_snapshot_pre_020()')] },
 ];
 
 function migrationBody(sql, name) {
@@ -69,7 +71,7 @@ function migrationBody(sql, name) {
 }
 
 export async function buildSqlRelease() {
-  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 018.
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 020.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -128,7 +130,7 @@ end $etape_${number}$;`);
 do $verification$
 declare target text;
 begin
-  foreach target in array array['manager_ledger','manager_inventories','legacy_product_units','legacy_movement_units','stock_receipts','inventory_sessions','inventory_lines','inventory_baselines','punishments','unpaid_absences','pay_periods','pay_reservations','debt_recoveries','pay_adjustments','pay_adjustment_allocations','salary_payments','payslips','pay_corrections','stock_reversals'] loop
+  foreach target in array array['manager_ledger','manager_inventories','legacy_product_units','legacy_movement_units','stock_receipts','inventory_sessions','inventory_lines','inventory_baselines','punishments','unpaid_absences','pay_periods','pay_reservations','pay_adjustments','pay_adjustment_allocations','salary_payments','payslips','pay_corrections','stock_reversals','attendance_records','manager_daily_points','debt_recoveries'] loop
     if not coalesce((select relrowsecurity from pg_class where oid=to_regclass('public.' || target)), false)
        or has_table_privilege('anon', to_regclass('public.' || target), 'INSERT,UPDATE,DELETE,TRUNCATE')
        or has_table_privilege('authenticated', to_regclass('public.' || target), 'INSERT,UPDATE,DELETE,TRUNCATE') then
@@ -150,7 +152,7 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-   'Livraison SQL 006 a 018 terminee' as resultat,
+   'Livraison SQL 006 a 020 terminee' as resultat,
    public.priced_amount(3, 1000, 3) = 1000 as lot_trois_ok,
    public.priced_amount(6, 1000, 3) = 2000 as lot_six_ok,
   public.bottles(10, 2, 24) = 242 as conversion_242_ok,

@@ -2,10 +2,11 @@ import { expect, test } from '@playwright/test';
 
 test('context help explains a validation without submitting and links to the right manual chapter', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Enregistrer une prise', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'Nouvelle fiche journalière', exact: true });
-  await form.getByRole('button', { name: 'Aide : Enregistrer les produits pris', exact: true }).click();
-  const explanation = page.getByRole('dialog', { name: 'Explication : Enregistrer les produits pris', exact: true });
+  await page.getByRole('button', { name: 'Enregistrer le point d’une serveuse', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Point d’une serveuse', exact: true });
+  await form.getByLabel('Situation de la serveuse', { exact: true }).selectOption('worked');
+  await form.getByRole('button', { name: 'Aide : Enregistrer et passer à la suivante', exact: true }).click();
+  const explanation = page.getByRole('dialog', { name: 'Explication : Enregistrer et passer à la suivante', exact: true });
   await expect(explanation).toBeVisible();
   await expect(explanation).toContainText('dettes');
   await expect(form).toBeVisible();
@@ -15,11 +16,11 @@ test('context help explains a validation without submitting and links to the rig
   await expect(manual.getByRole('heading', { name: 'Fiche du jour, ventes et manquants', exact: true })).toBeVisible();
   await manual.getByRole('button', { name: 'Fermer', exact: true }).click();
   await expect(form).toBeVisible();
-  await form.getByRole('button', { name: 'Aide : Montant total des produits pris (FCFA)', exact: true }).focus();
+  await form.getByRole('button', { name: 'Aide : Cash remis (FCFA)', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog', { name: 'Explication : Montant total des produits pris (FCFA)', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Explication : Cash remis (FCFA)', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: 'Explication : Montant total des produits pris (FCFA)', exact: true })).not.toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Explication : Cash remis (FCFA)', exact: true })).not.toBeVisible();
   await expect(form).toBeVisible();
 });
 

@@ -8,6 +8,7 @@ const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036
 export function sectionForTitle(title: string, fallback = 'start'): string {
   const text = normalize(title);
   const matches: [RegExp, string][] = [
+    [/point d une serveuse/, 'daily'],
     [/cloture|point de la journee/, 'closure'], [/punition|sanction/, 'punishments'], [/salaire|paie|periode|absence|versement/, 'payroll'],
     [/remboursement|dette|avance/, 'debts'], [/gerant|depot|confier|comptoir en valeur/, 'manager'],
     [/approvisionnement|inventaire|stock|livraison/, 'stock'], [/produit|catalogue/, 'products'], [/fiche.*journaliere|fiche de|fiche du jour/, 'daily'],
@@ -19,11 +20,13 @@ export function sectionForTitle(title: string, fallback = 'start'): string {
 
 type Rule = [RegExp, string, string?];
 const actionRules: Rule[] = [
+  [/enregistrer le point d une serveuse|enregistrer et passer a la suivante/, 'Enregistre la situation de la serveuse. Si elle a travaillé, saisissez son cash, son Momo, son manquant et les dettes clients avec nom et numéro. Le manquant entre dans sa paie ; les dettes clients restent à la charge des clients. Passe ensuite à la suivante.', 'daily'],
+  [/fiche journaliere pdf/, 'Télécharge une fiche imprimable avec les noms de toutes les serveuses, leurs situations, leurs montants, les totaux et la répartition Sobebra / Autres produits.', 'documents'],
   [/nouvelle fiche|enregistrer une prise|enregistrer les produits pris/, 'Enregistre la serveuse et la valeur des produits pris à la date choisie. Le gérant est la personne connectée. Plusieurs prises sont possibles ; l’argent rapporté, les dépenses, les crédits et les dettes seront renseignés au point de la journée.', 'daily'],
-  [/point de la journee/, 'Additionne toutes les prises par serveuse et gérant. Saisissez le cash, le Mobile Money, les dépenses justifiées et les crédits clients ; le manquant est calculé automatiquement. La dernière validation des gérants clôture la journée.', 'closure'],
+  [/point de la journee/, 'Vérifie que toutes les serveuses sont renseignées. Indiquez la valeur des autres produits vendus ; Sobebra est calculé par différence. La validation diminue les deux comptes de marchandises sans modifier les encaissements.', 'closure'],
   [/enregistrer le rapport produits/, 'Complète une seule fois les quantités vendues d’une journée dont le point financier est déjà enregistré. Le total produits doit égaler les montants des fiches. Les encaissements restent conservés.', 'closure'],
   [/completer les boissons vendues/, 'Ajoute sur la même fiche les quantités de boissons vendues après une saisie globale. Le total doit égaler le montant déjà enregistré et le complément doit précéder la clôture ou le prochain inventaire concerné.', 'daily'],
-  [/montant total/, 'Saisie rapide : indiquez la valeur totale des boissons prises. Vous pourrez ajouter leur détail par produit sur cette fiche avant la clôture ou un inventaire.', 'daily'],
+  [/montant total|sobebra pris|autres produits pris/, 'Indiquez séparément la valeur des produits Sobebra et des autres produits pris. Le total est calculé automatiquement et ne peut pas dépasser le solde de la famille correspondante.', 'daily'],
   [/detail par boisson/, 'Saisissez les quantités reçues et vendues pour chaque boisson. Le stock physique par produit est mis à jour lors de la validation.', 'daily'],
   [/valider la fiche/, 'Enregistre la fiche et applique ses effets sur le stock, les encaissements et les dettes. Relisez la date, la serveuse et le manquant avant de confirmer.', 'daily'],
   [/consulter la fiche|voir la fiche/, 'Ouvre le détail de cette fiche : ventes, quantités, argent remis, crédits et manquant. Les éventuelles corrections restent visibles.', 'daily'],
@@ -148,6 +151,10 @@ export function errorHelp(message: string, fallback = 'start'): HelpContent {
 }
 
 const fieldRules: Rule[] = [
+  [/autres produits vendus/, 'Valeur des autres produits vendus sur toute la journée, après comptage. Sobebra = total déclaré moins autres produits. Cette répartition conserve le cash et le Momo réellement reçus et le total de la journée.', 'closure'],
+  [/situation de la serveuse/, 'A travaillé permet de saisir les montants remis. Repos correspond au repos hebdomadaire payé. N’a pas travaillé retire 1 000 FCFA de la paie pour cette journée.', 'daily'],
+  [/^manquant/, 'Montant manquant constaté sur le papier de la serveuse. Saisissez 0 si le point est bon. Le montant crée sa dette et entre dans ses retenues sur salaire.', 'daily'],
+  [/nom du client|numero du client|montant du par le client/, 'Identifiez le client par son nom et son numéro, puis indiquez le montant qu’il doit. Le lien avec la serveuse sert au suivi. Cette dette client n’est pas retenue sur son salaire.', 'daily'],
   [/prix pour|quantite du tarif/, 'Choisissez combien de bouteilles ou unités couvre le prix : 1 pour un prix unitaire, 3 pour trois bouteilles à 1 000 FCFA, ou une autre quantité. Le stock reste compté en bouteilles ou unités.', 'products'],
   [/prix de vente du lot/, 'Prix total du lot choisi dans « Prix pour ». Exemple : 1 000 FCFA pour 3 bouteilles donne exactement 2 000 FCFA pour 6. Un lot incomplet est calculé au prorata puis arrondi une seule fois au franc.', 'products'],
   [/parrain|personne de reference/, 'Nom et coordonnées utiles de la personne de référence de la serveuse. Cette information permet de la retrouver ou de la contacter si nécessaire.', 'team'],
@@ -169,8 +176,8 @@ const fieldRules: Rule[] = [
   [/mobile money remis|momo/, 'Montant effectivement reçu par Mobile Money pour cette fiche, en FCFA entiers. Vérifiez les références des transactions.', 'daily'],
   [/justification.*depense/, 'Précisez l’objet de la dépense. Cette justification est obligatoire dès qu’un montant de dépense est déclaré.', 'daily'],
   [/depenses/, 'Dépenses réelles et justifiées liées à cette fiche. Elles expliquent une partie des ventes non remise en cash ou Momo.', 'daily'],
-  [/credit client|client et contact|nom et contact/, 'Indiquez le crédit accordé et les coordonnées permettant son suivi. Les crédits de la fiche sont enregistrés comme dettes de la serveuse.', 'daily'],
-  [/serveuse|personne concernee/, 'Choisissez la personne à laquelle cette opération appartient. Une serveuse peut prendre des produits plusieurs fois avant son point de journée ; chaque prise augmente automatiquement son total.', 'team'],
+  [/credit client|client et contact|nom et contact/, 'Indiquez le crédit accordé et les coordonnées permettant son suivi. La dette reste à la charge du client ; elle n’est pas déduite du salaire de la serveuse.', 'daily'],
+  [/serveuse|personne concernee/, 'Choisissez la personne à laquelle cette opération appartient. Le point du jour exige une situation pour chaque serveuse approuvée : travail, repos ou absence.', 'team'],
   [/compte.*gerant|compte a consulter/, 'Sélectionnez le gérant auquel rattacher les opérations. Un gérant consulte son propre compte ; l’administrateur peut choisir un compte ou une vente directe.', 'manager'],
   [/salaire mensuel|nouveau salaire/, 'Salaire mensuel de référence en FCFA entiers, modifiable par l’administrateur. Une période déjà ouverte conserve sa référence.', 'payroll'],
   [/delai.*paiement/, 'Nombre de jours après la fin de la période pour prévoir le paiement, de 0 à 90. Vide dans le réglage individuel signifie délai global ; les périodes ouvertes ne changent pas.', 'payroll'],

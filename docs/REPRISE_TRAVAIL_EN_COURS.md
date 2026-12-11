@@ -2,6 +2,8 @@
 
 Mis à jour le **8 décembre 2026**. Ce fichier est le point d’entrée pour reprendre le travail dans une nouvelle session. Il ne contient aucun secret ni identifiant de connexion.
 
+**Complément du 11 décembre 2026 :** le nouvel audio précise une saisie directe du cash, du Momo, du manquant et des dettes clients, suivie d’une répartition Sobebra / Autres produits. Voir [le complément, ses règles et sa publication](COMPLEMENT_AUDIO_11_DECEMBRE.md). Les migrations 019 et 020 sont regroupées dans le fichier SQL complet et leur installation distante a été vérifiée le 11 décembre à 15:22 UTC, sans écriture métier. Le déploiement a été demandé par l’utilisateur ; ses preuves figurent dans `.local/daily-receipts-release.json` et `.local/daily-receipts-verification.json`. Les informations ci-dessous concernent la livraison précédente.
+
 ## Demande et autorisation
 
 Terminer les modifications commencées, conserver le travail existant, rédiger ce rapport avant la publication, fournir **un seul fichier SQL**, pousser sur GitHub et déployer la version de production Vercel. L’utilisateur a confirmé la poursuite après un redémarrage du serveur.

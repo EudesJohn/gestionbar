@@ -1,6 +1,7 @@
 import type { Command, Data, PayPeriod, PayslipSnapshot, Profile } from '../types';
 import { calculatePeriod, effectiveNet, inventoryPreview, lineAmount, newPayPeriod, nextPayMonth, paidAmount } from './business';
 import { today } from './format';
+import { approvedEmployee, assertDailyAttendance } from './attendance';
 
 const assert: (condition:unknown,message:string)=>asserts condition = (condition,message)=>{if(!condition)throw new Error(message);};
 const nat=(v:number,max=1_000_000_000)=>assert(Number.isSafeInteger(v)&&v>=0&&v<=max,'Indiquez un entier positif ou nul.');
@@ -13,7 +14,7 @@ export function savePayslip(data:Data,p:PayPeriod,profile:Profile,uid:()=>string
     sales:sheets.reduce((s,a)=>s+(a.mode==='amount'?a.merchandiseValue||0:a.lines.reduce((v,l)=>v+lineAmount(l),0)),0),cash:sheets.reduce((s,a)=>s+a.cash,0),momo:sheets.reduce((s,a)=>s+a.momo,0),
     debts:structuredClone(data.debts.filter(d=>d.employeeId===p.employeeId&&d.balance>0)),
     paidHistory:[...data.payrolls.filter(x=>x.employeeId===p.employeeId).map(x=>({period:x.month,amount:x.net,date:x.paidOn})),...(data.payPeriods||[]).filter(x=>x.id!==p.id&&x.employeeId===p.employeeId&&paidAmount(data,x)>0).map(x=>({period:x.month,amount:paidAmount(data,x),date:(data.salaryPayments||[]).filter(a=>a.periodId===x.id).map(a=>a.date).sort().at(-1)!}))],
-    corrections:structuredClone((data.payCorrections||[]).filter(c=>c.periodId===p.id)),adjustmentDetails:structuredClone((data.payAdjustments||[]).filter(a=>p.adjustmentIds.includes(a.id))),punishments:structuredClone((data.punishments||[]).filter(u=>u.employeeId===p.employeeId&&u.status==='validated'&&(u.month===p.month||(u.kind==='suspension'&&u.startsOn!<=p.endsOn&&u.endsOn!>=p.startsOn))))};
+    corrections:structuredClone((data.payCorrections||[]).filter(c=>c.periodId===p.id)),adjustmentDetails:structuredClone((data.payAdjustments||[]).filter(a=>p.adjustmentIds.includes(a.id))),attendance:structuredClone((data.attendance||[]).filter(a=>a.employeeId===p.employeeId&&a.date>=p.startsOn&&a.date<=p.endsOn)),punishments:structuredClone((data.punishments||[]).filter(u=>u.employeeId===p.employeeId&&u.status==='validated'&&(u.month===p.month||(u.kind==='suspension'&&u.startsOn!<=p.endsOn&&u.endsOn!>=p.startsOn))))};
   data.payslips||=[];const previous=data.payslips.filter(s=>s.periodId===p.id).at(-1);
   const id=uid();data.payslips.push({id,number:`${data.pendingOperations?'PROVISOIRE-':'DEMO-'}${id}`,periodId:p.id,previousSlipId:previous?.id,reason,createdAt:now,snapshot});
   void profile;
@@ -67,10 +68,10 @@ export function applyFeatureCommand(data:Data,c:Command,profile:Profile,uid:()=>
     case 'employee.pay-delay':{const x=c.payload;if(x.days!==null)nat(x.days,90);eById(x.id).paymentDelayDays=x.days;return true;}
     case 'absence.create':{const x=c.payload;eById(x.employeeId);date(x.startsOn);date(x.endsOn);assert(x.endsOn>=x.startsOn&&x.reason.trim().length>=3,'Dates ou motif invalides.');assert(!data.payPeriods?.some(p=>p.employeeId===x.employeeId&&p.status==='closed'&&p.startsOn<=x.endsOn&&p.endsOn>=x.startsOn),'Période déjà clôturée.');data.absences||=[];data.absences.push(x);return true;}
     case 'payroll.open':{
-      const x=c.payload,e=eById(x.employeeId);assert(x.month<=today().slice(0,7)&&e.salary>0,'Mois invalide ou salaire manquant.');assert(!data.payrolls.some(p=>p.employeeId===e.id&&p.month===x.month)&&!data.payPeriods?.some(p=>p.employeeId===e.id&&p.month===x.month),'Période déjà enregistrée.');data.payPeriods||=[];data.payPeriods.push(newPayPeriod(data,e,x.month,x.id));return true;
+      const x=c.payload,e=eById(x.employeeId);assert(approvedEmployee(e),'Cette embauche attend l’approbation de l’administrateur.');assert(x.month<=today().slice(0,7)&&e.salary>0,'Mois invalide ou salaire manquant.');assert(!data.payrolls.some(p=>p.employeeId===e.id&&p.month===x.month)&&!data.payPeriods?.some(p=>p.employeeId===e.id&&p.month===x.month),'Période déjà enregistrée.');data.payPeriods||=[];data.payPeriods.push(newPayPeriod(data,e,x.month,x.id));return true;
     }
     case 'payroll.close':{
-      const p=pById(c.payload.id);nat(c.payload.bonus);assert(p.status==='open'&&p.endsOn<today(),'Période absente, déjà clôturée ou encore en cours.');Object.assign(p,calculatePeriod(data,p,c.payload.bonus),{status:'closed',closedAt:now});if(!p.net)settleReservations(data,p,uid);savePayslip(data,p,profile,uid,now,'Validation de la période');return true;
+      const p=pById(c.payload.id);nat(c.payload.bonus);assert(p.status==='open'&&p.endsOn<today(),'Période absente, déjà clôturée ou encore en cours.');assertDailyAttendance(data,p.endsOn,p.employeeId);Object.assign(p,calculatePeriod(data,p,c.payload.bonus),{status:'closed',closedAt:now});if(!p.net)settleReservations(data,p,uid);savePayslip(data,p,profile,uid,now,'Validation de la période');return true;
     }
     case 'payroll.payment':{
       const x=c.payload,p=pById(x.periodId);date(x.date);nat(x.amount);assert(p.status==='closed','Clôturez d’abord la période.');assert(x.date>=p.scheduledOn&&x.date<=today(),'Respectez la date de paiement prévue.');assert(x.amount>0&&x.amount<=effectiveNet(data,p)-paidAmount(data,p),'Le versement dépasse le reste dû.');assert(x.method==='cash'||x.method==='momo','Mode invalide.');data.salaryPayments||=[];data.salaryPayments.push({...x,author:profile.id});if(paidAmount(data,p)===effectiveNet(data,p))settleReservations(data,p,uid);savePayslip(data,p,profile,uid,now,`Paiement ${x.amount} FCFA`);return true;

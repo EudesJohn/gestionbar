@@ -8,7 +8,7 @@
       "Demandez votre adresse e-mail de connexion et votre mot de passe à l’administrateur. La création des comptes se fait dans Paramètres → Comptes & rôles.",
       "Saisissez ces identifiants puis choisissez Se connecter. Faites la première connexion avec Internet sur chaque appareil que vous utiliserez.",
       "Sur ordinateur, utilisez le menu de gauche. Sur téléphone, ouvrez le menu en haut à gauche. Le nom de la page apparaît dans la barre du haut.",
-      "L’administrateur prépare le personnel, les prix et le stock avant les premières ventes. Le gérant utilise ensuite les fiches, les dépôts et le suivi de son équipe.",
+      "L’administrateur prépare le personnel, les prix et le stock avant les premières ventes. Le gérant peut proposer une embauche, mais seule l’approbation de l’administrateur l’ajoute à l’effectif.",
       "Touchez une petite ampoule près d’un bouton, d’un champ ou d’un indicateur pour lire son explication. L’aide n’exécute jamais l’action du bouton.",
       "Ouvrez votre profil en haut à droite pour consulter votre rôle et vous déconnecter."
     ],
@@ -25,7 +25,7 @@
     "roles": "Administrateur et gérant ; gains par produit réservés à l’administrateur",
     "steps": [
       "Choisissez la date du tableau de bord. Les ventes, encaissements, dépenses et manquants correspondent aux fiches validées de cette date.",
-      "Utilisez Enregistrer une prise pour noter la serveuse et le montant des produits qu’elle prend. Le bouton Point de la journée reste visible pour les encaissements de fin de service.",
+      "Utilisez Enregistrer le point d’une serveuse pour recopier son cash, son Momo, son manquant et ses dettes clients. Le bouton Point de la journée permet ensuite de valider la répartition des familles.",
       "Ouvrez les alertes de stock ou de manquants pour consulter les produits ou les dettes concernés.",
       "Changez la période des graphiques pour comparer l’activité. Touchez une légende pour masquer ou réafficher une série. Le tableau de chiffres sous le graphique donne les valeurs exactes.",
       "Ouvrez la cloche de notifications pour suivre le stock bas, les dettes importantes et, pour l’administrateur, les échéances de salaire.",
@@ -44,10 +44,10 @@
     "roles": "Administrateur et gérant ; salaire de base réservé à l’administrateur",
     "steps": [
       "Dans Personnel, choisissez Ajouter une serveuse. Renseignez son nom, son téléphone, sa personne de référence, sa date de prise de service et son jour de repos.",
-      "L’administrateur renseigne le salaire mensuel en FCFA. Si le gérant crée le dossier, l’administrateur devra définir le salaire ensuite.",
+      "Une demande créée par le gérant reste en attente. L’administrateur confirme la date de prise de service et le salaire, ou refuse la demande avec un motif. Seule une embauche approuvée rejoint l’effectif et les paies.",
       "Cliquez sur la carte d’une serveuse pour consulter son dossier, ses ventes et ses dettes.",
       "Utilisez En service, Anciens contrats ou Tout le personnel, puis la recherche, pour retrouver un dossier.",
-      "Pour terminer un contrat, ouvrez le dossier puis Enregistrer une sortie. Saisissez le motif et vérifiez la date affichée avant confirmation.",
+      "Seul l’administrateur peut terminer un contrat. Ouvrez le dossier, choisissez Enregistrer une sortie, saisissez le motif et vérifiez la date avant confirmation.",
       "Pour les absences et le délai de paiement individuel, ouvrez Salaires → période de la serveuse → Réglages de la serveuse et absences."
     ],
     "checks": [
@@ -99,23 +99,24 @@
   {
     "id": "daily",
     "title": "Fiche du jour, ventes et manquants",
-    "summary": "Enregistrez chaque prise de marchandise, puis vérifiez l’argent rapporté au point de journée.",
+    "summary": "Recopiez le papier de chaque serveuse et renseignez aussi les repos et les absences.",
     "roles": "Administrateur et gérant",
     "steps": [
-      "Dans Fiche du jour, choisissez la date puis Enregistrer une prise. Sélectionnez la serveuse.",
+      "Dans Fiche du jour, choisissez la date puis Enregistrer le point d’une serveuse. Sélectionnez la serveuse.",
       "Le gérant de la fiche est automatiquement la personne connectée, y compris si elle utilise un compte administrateur. Aucun gérant ne doit être choisi sur la fiche.",
-      "Saisissez seulement le montant total des produits pris, puis Enregistrer les produits pris. Le compte du gérant doit disposer de suffisamment de marchandise confiée.",
-      "La serveuse peut revenir plusieurs fois : enregistrez une nouvelle prise à chaque passage. Le tableau additionne automatiquement ses prises de la journée.",
-      "L’argent rapporté, les dépenses, les crédits et le manquant sont renseignés en fin de journée dans Point de la journée.",
-      "La prise en montant seul ne diminue pas le stock physique par produit. Les quantités sont connues grâce au rapport quotidien des produits ou au comptage physique.",
-      "Consultez chaque prise depuis le tableau. Avant son point, une prise erronée peut être annulée avec un motif puis ressaisie. L’historique conserve les écritures annulées."
+      "Choisissez A travaillé, Repos ou N’a pas travaillé. Pour une serveuse qui a travaillé, indiquez le cash remis, le Momo et le manquant constaté, même s’il vaut 0.",
+      "S’il existe une dette client, ajoutez le nom, le numéro et le montant dû. La serveuse reste liée à cette vente pour le suivi ; la dette client n’est pas retenue sur son salaire.",
+      "Choisissez Enregistrer et passer à la suivante. Toutes les serveuses approuvées doivent être renseignées, y compris celles sans vente. Après la dernière, la répartition des autres produits s’ouvre.",
+      "À partir de la date d’activation du pointage, renseignez chaque personne en service : A travaillé, Repos ou N’a pas travaillé. Une absence déclarée entraîne une retenue fixe de 1 000 FCFA sur le salaire.",
+      "Le point en montants ne déclare pas de quantités par produit. Les quantités restent connues grâce au rapport quotidien facultatif ou au comptage physique.",
+      "Un point enregistré garde ses montants. Les anciennes prises restent consultables avec leurs règles historiques ; une correction financière nécessite une régularisation administrateur."
     ],
     "checks": [
-      "Manquant du point = total de toutes les prises de la serveuse − cash − Momo − dépenses justifiées − crédits clients. Un résultat négatif signale une incohérence à corriger.",
+      "Total déclaré = cash + Momo + manquant saisi + dettes clients. Le manquant est saisi d’après le point réel, sans demander les produits pris avant le service.",
       "Un manquant alimente automatiquement les dettes de la serveuse. Ne le créez pas une deuxième fois manuellement.",
       "Les anciennes fiches saisies seulement en montants gardent leur règle de calcul historique, affichée dans leur détail."
     ],
-    "example": "Ventes 20 000, cash 12 000, Momo 5 000, dépenses 1 000 et crédit client 1 000 : le manquant est de 1 000 FCFA."
+    "example": "Cash 12 000, Momo 5 000, manquant 1 000 et dette client 2 000 : le total déclaré est de 20 000 FCFA. Seul le manquant entre dans les retenues de la serveuse."
   },
   {
     "id": "closure",
@@ -124,18 +125,18 @@
     "roles": "Administrateur et gérant ; corrections du gérant sur une journée encore ouverte",
     "steps": [
       "Ouvrez Point de la journée depuis le tableau de bord ou Fiche du jour, après avoir choisi la bonne date.",
-      "Le total de toutes les prises est déjà calculé pour chaque serveuse et chaque gérant. Renseignez le cash rapporté, le Mobile Money, les dépenses justifiées et les clients à crédit. Le manquant est calculé automatiquement et devient une dette de la serveuse.",
-      "Complétez les observations et les explications d’absences éventuelles.",
-      "Utilisez Partager le récapitulatif pour préparer un message WhatsApp et choisir vous-même son destinataire.",
-      "Choisissez Enregistrer le point de la journée après vérification. Chaque gérant pointe son compte ; la dernière validation clôture toute la journée et bloque les nouvelles prises.",
+      "Vérifiez les noms, les situations et les montants. La validation reste bloquée si le point d’une serveuse manque, même lorsque son chiffre est nul.",
+      "Comptez les autres produits vendus et indiquez leur valeur dans Autres produits vendus. Le montant Sobebra est calculé par différence avec le total général.",
+      "Le cash et le Momo restent les sommes réellement remises. Le classement Sobebra / Autres produits ne crée pas une nouvelle recette.",
+      "Choisissez Valider le point de la journée. Les deux comptes de marchandises du gérant diminuent aussitôt. Si plusieurs gérants ont enregistré des points individuels, la dernière validation clôture la journée entière.",
       "Cochez Compléter le rapport quotidien des produits et saisissez les quantités totales vendues, toutes serveuses confondues. Leur valeur doit correspondre au total des fiches. Vous pouvez aussi revenir après le point pour compléter ces quantités une seule fois.",
-      "Une prise peut être annulée avec un motif avant son point. Un point financier enregistré conserve ses montants et nécessite une régularisation pour une correction."
+      "Téléchargez Fiche journalière PDF pour imprimer les noms de toutes les serveuses, le cash, le Momo, les manquants, les dettes clients, les repos, les absences et les totaux. Un point validé reste verrouillé."
     ],
     "checks": [
-      "La clôture exige au moins une fiche et un rapprochement équilibré.",
+      "À partir de l’activation du pointage, la clôture exige une situation pour toute l’équipe approuvée, même les jours sans vente. Le repos hebdomadaire est contrôlé et une absence entraîne une retenue de 1 000 FCFA par jour.",
       "La clôture verrouille les saisies ordinaires. Relisez la date et les fiches avant de confirmer."
     ],
-    "example": "Prises de 10 000 puis 15 000 FCFA : le point affiche 25 000. Cash 20 000, Momo 3 000 et dépense justifiée 1 000 : manquant 1 000 FCFA."
+    "example": "Total de 1 000 000 FCFA, dont 300 000 d’autres produits : Sobebra = 700 000. Les recettes ne sont pas additionnées une deuxième fois."
   },
   {
     "id": "manager",
@@ -145,7 +146,7 @@
     "steps": [
       "L’administrateur crée d’abord un compte Gérant dans Paramètres → Comptes & rôles, puis le sélectionne dans Compte du gérant.",
       "Avec Confier des casiers, ajoutez les produits et les quantités remis sous sa responsabilité. La valeur est calculée au prix de vente.",
-      "Chaque prise diminue sa marchandise disponible en valeur. Le point de la journée ajoute le cash et le Momo effectivement rapportés ; crédits et manquants restent suivis dans le dossier de la serveuse.",
+      "Les points individuels enregistrent le cash et le Momo remis. La validation du point de journée déduit la marchandise par famille. Le tableau de bord affiche les deux soldes restants Sobebra et Autres produits ; toute nouvelle remise les augmente.",
       "Quand le promoteur reçoit réellement de l’argent, choisissez Enregistrer un dépôt. Indiquez Cash ou Mobile Money, le montant et une référence ou un destinataire.",
       "Utilisez Inventaire en valeur pour comparer la valeur de vente de la marchandise réellement restante à la valeur attendue.",
       "Relisez l’historique du compte. L’administrateur peut corriger une remise ou un dépôt par une annulation motivée qui conserve l’original."
@@ -212,7 +213,7 @@
     ],
     "checks": [
       "Un mois complet vaut le salaire mensuel entier. Un mois partiel utilise salaire mensuel ÷ 30, plafonné au salaire mensuel ; les jours non rémunérés sont déduits.",
-      "Le plafond de retenue couvre les manquants, dettes, amendes et avances. Le solde non retenu reste ouvert.",
+      "Le plafond de retenue couvre les manquants, dettes personnelles, amendes et avances. Les dettes clients sont exclues. Chaque absence déclarée retire 1 000 FCFA du salaire de période ; le repos hebdomadaire reste payé.",
       "Une validation de période n’est pas un versement. Les dettes réservées sont soldées quand le salaire est entièrement payé, ou immédiatement si le net est nul."
     ],
     "example": "Période finissant le 31 janvier, délai de 5 jours : paiement prévu le 5 février. Net de 23 000, premier versement de 10 000 : reste dû 13 000 FCFA."

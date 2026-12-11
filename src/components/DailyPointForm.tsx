@@ -1,18 +1,22 @@
 import { useState } from 'react';
-import { Send, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Send, ShieldCheck } from 'lucide-react';
 import { useStore } from '../store';
 import { activeSheets, prepareDailyProductTotals, receivedValue, summary } from '../lib/domain';
+import { attendanceLabels, attendanceRequired, attendanceRoster, weekStart } from '../lib/attendance';
 import { dateLabel, fcfa } from '../lib/format';
 import { recap } from '../lib/exports';
-import type { Sheet, SheetCollection } from '../types';
+import type { AttendanceStatus, Sheet, SheetCollection } from '../types';
 import { Button, Empty, ErrorMessage, Field, Input, Modal } from './ui';
 
 const amounts = { type: 'number', min: 0, max: 1_000_000_000, step: 1, inputMode: 'numeric' } as const;
+type AttendanceChoice = AttendanceStatus | '';
 
 export function DailyPointForm({ date, close, notify }: { date: string; close: () => void; notify: (text: string) => void }) {
   const { data, profile, profiles, execute, busy: synchronizing } = useStore();
   const sheets = activeSheets(data, date);
   const existing = data.closures.find(c => c.date === date);
+  const controlled = attendanceRequired(data, date);
+  const roster = controlled ? attendanceRoster(data, date) : [];
   const groups = new Map<string, Sheet[]>();
   for (const sheet of sheets) {
     if (profile?.role !== 'admin' && sheet.managerId !== profile?.id) continue;
@@ -24,6 +28,9 @@ export function DailyPointForm({ date, close, notify }: { date: string; close: (
     const totals = summary(source);
     return [key, { employeeId: rows[0].employeeId, managerId: rows[0].managerId, cash: totals.cash, momo: totals.momo, expense: totals.expense, expenseNote: source.map(s => s.expenseNote).filter(Boolean).join(' ; '), clientCredits: source.flatMap(s => s.clientCredits || []).length ? source.flatMap(s => s.clientCredits || []) : [] }];
   })));
+  const [attendance, setAttendance] = useState<Record<string, AttendanceChoice>>(() => Object.fromEntries(
+    (data.attendance || []).filter(row => row.date === date).map(row => [row.employeeId, row.status]),
+  ));
   const [note, setNote] = useState('');
   const [includeProducts, setIncludeProducts] = useState(false);
   const [counts, setCounts] = useState(() => data.products.map(p => ({ productId: p.id, sold: sheets.flatMap(s => s.lines).filter(l => l.productId === p.id).reduce((n, l) => n + l.sold, 0), casesSold: sheets.flatMap(s => s.lines).filter(l => l.productId === p.id).reduce((n, l) => n + (l.casesSold || 0), 0) })));
@@ -39,16 +46,47 @@ export function DailyPointForm({ date, close, notify }: { date: string; close: (
   const total = rows.reduce((sum, r) => ({ taken: sum.taken + r.taken, cash: sum.cash + r.value.cash, momo: sum.momo + r.value.momo, expense: sum.expense + r.value.expense, credit: sum.credit + r.credit, shortage: sum.shortage + (r.pending.length ? Math.max(0, r.shortage) : r.takes.reduce((n, s) => n + s.shortage, 0)) }), { taken: 0, cash: 0, momo: 0, expense: 0, credit: 0, shortage: 0 });
   const otherPending = sheets.some(s => s.collectionStatus === 'pending' && profile?.role !== 'admin' && s.managerId !== profile?.id);
   const productReport = includeProducts ? prepareDailyProductTotals(data, sheets, counts) : undefined;
-  const invalid = rows.some(r => r.pending.length && r.shortage < 0) || !!productReport?.error;
+  const missingAttendance = roster.filter(employee => !attendance[employee.id]);
+  const restConflicts = roster.filter(employee => attendance[employee.id] === 'rest' && (data.attendance || []).some(row => row.employeeId === employee.id && row.date !== date && row.status === 'rest' && weekStart(row.date) === weekStart(date)));
+  const invalid = rows.some(r => r.pending.length && r.shortage < 0) || !!productReport?.error || missingAttendance.length > 0 || restConflicts.length > 0;
+  const attendancePayload = roster.flatMap(employee => attendance[employee.id] ? [{ employeeId: employee.id, status: attendance[employee.id] as AttendanceStatus }] : []);
+
   return <Modal title="Point de la journée" description={`${dateLabel(date)} · toutes les prises sont additionnées par serveuse`} onClose={() => !busy && close()} wide>
     <form onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError('');
       try {
-        const result = await execute(existing ? { type: 'day.products', payload: { date, productTotals: counts } } : { type: 'day.close', payload: { date, note, collections: rows.filter(r => r.pending.length).map(r => ({ ...r.value, clientCredits: r.value.clientCredits.filter(c => c.amount > 0) })), ...(includeProducts ? { productTotals: counts } : {}) } });
+        const result = await execute(existing ? { type: 'day.products', payload: { date, productTotals: counts } } : { type: 'day.close', payload: { date, note, collections: rows.filter(r => r.pending.length).map(r => ({ ...r.value, clientCredits: r.value.clientCredits.filter(c => c.amount > 0) })), ...(controlled ? { attendance: attendancePayload } : {}), ...(includeProducts ? { productTotals: counts } : {}) } });
         notify(result === 'queued' ? 'Point conservé en attente de synchronisation.' : existing ? 'Rapport quotidien des produits enregistré.' : otherPending ? 'Votre point est enregistré. La journée sera clôturée après les points des autres gérants.' : 'Point de la journée enregistré. Les fiches et les montants sont maintenant verrouillés.'); close();
       } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
     }}>
       <div className="modal-body">
+        {controlled && <section className="panel secondary-section" aria-labelledby="attendance-heading">
+          <div className="form-section-heading"><h3 id="attendance-heading">Présence de l’équipe</h3><span>{roster.length} personne(s) à renseigner</span></div>
+          <p className="form-note">Choisissez une situation pour chaque employée. Une journée de repos est limitée à une fois par semaine (lundi–dimanche).</p>
+          <div className="employee-grid">
+            {roster.map(employee => {
+              const hasTake = sheets.some(sheet => sheet.employeeId === employee.id);
+              const saved = (data.attendance || []).some(row => row.employeeId === employee.id && row.date === date);
+              const repeatRest = attendance[employee.id] === 'rest' && (data.attendance || []).some(row => row.employeeId === employee.id && row.date !== date && row.status === 'rest' && weekStart(row.date) === weekStart(date));
+              return <article className="employee-card" key={employee.id}>
+                <div className="employee-card-top"><strong>{employee.name}</strong>{saved && <span className="badge badge-green">Enregistré</span>}</div>
+                <Field label={`Situation de ${employee.name}`}>
+                  <select className="input" value={attendance[employee.id] || ''} disabled={saved || !!existing} required={!saved && !existing} onChange={event => setAttendance(current => ({ ...current, [employee.id]: event.target.value as AttendanceChoice }))}>
+                    <option value="">Choisir une situation</option>
+                    {(Object.entries(attendanceLabels) as [AttendanceStatus, string][]).map(([status, label]) => <option key={status} value={status} disabled={status !== 'worked' && hasTake}>{label}</option>)}
+                  </select>
+                </Field>
+                {attendance[employee.id] === 'absent' && <p className="form-note orange-text"><AlertCircle size={15} /> Absence : une retenue fixe de 1 000 FCFA sera appliquée sur la paie.</p>}
+                {attendance[employee.id] === 'rest' && <p className={`form-note ${repeatRest ? 'orange-text' : ''}`}>{repeatRest ? 'Un jour de repos est déjà enregistré pour cette semaine.' : 'Repos hebdomadaire.'}</p>}
+                {attendance[employee.id] === 'worked' && !hasTake && <p className="form-note">Aucune prise de produit : 0 FCFA en cash et Momo. Aucun chiffre de vente ni manquant ne sera créé.</p>}
+                {hasTake && <p className="form-note">Une prise existe pour cette journée : sélectionnez « A travaillé ».</p>}
+              </article>;
+            })}
+          </div>
+          {!!missingAttendance.length && <p className="form-error" role="alert">Situation à renseigner : {missingAttendance.map(employee => employee.name).join(', ')}.</p>}
+          {!!restConflicts.length && <p className="form-error" role="alert">Un repos est déjà enregistré cette semaine pour : {restConflicts.map(employee => employee.name).join(', ')}.</p>}
+          {!roster.length && <p className="form-note">Aucune employée approuvée en service à cette date.</p>}
+        </section>}
         {rows.map(({ key, takes, pending, value, taken, employee, credit, shortage }) => <section className="panel point-employee" key={key}>
           <div className="form-section-heading"><h3>{employee.name}</h3><span>{pending.length ? `${pending.length} prise(s) à rapprocher` : 'Point déjà enregistré'}</span></div>
           <p className="form-note">Gérant : {profiles.find(p => p.id === value.managerId)?.name || (profile?.id === value.managerId ? profile?.name : 'Compte historique')}</p>
@@ -71,7 +109,7 @@ export function DailyPointForm({ date, close, notify }: { date: string; close: (
             <div className={`calculation-result ${shortage < 0 ? 'invalid' : shortage > 0 ? 'has-shortage' : ''}`}><span>{shortage < 0 ? `Excédent à corriger pour ${employee.name}` : `Manquant de ${employee.name}`}<small>Marchandise prise − Cash − Mobile Money − dépenses − crédits clients</small></span><strong>{fcfa(Math.abs(shortage))}</strong></div>
           </> : <div className="mini-totals"><span>Cash<strong>{fcfa(value.cash)}</strong></span><span>Mobile Money<strong>{fcfa(value.momo)}</strong></span><span>Dépenses<strong>{fcfa(value.expense)}</strong></span><span>Crédits<strong>{fcfa(credit)}</strong></span><span>Manquant<strong>{fcfa(takes.reduce((n, s) => n + s.shortage, 0))}</strong></span></div>}
         </section>)}
-        {!rows.length && <Empty title="Aucune prise enregistrée sur votre compte" text="Enregistrez la serveuse et le montant des produits pris avant de faire le point." />}
+        {!rows.length && !controlled && <Empty title="Aucune prise enregistrée sur votre compte" text="Enregistrez la serveuse et le montant des produits pris avant de faire le point." />}
         <div className="mini-totals"><span>Marchandise prise<strong>{fcfa(total.taken)}</strong></span><span>Cash<strong>{fcfa(total.cash)}</strong></span><span>Mobile Money<strong>{fcfa(total.momo)}</strong></span><span>Total rapporté<strong>{fcfa(total.cash + total.momo)}</strong></span><span>Dépenses<strong>{fcfa(total.expense)}</strong></span><span>Crédits clients<strong>{fcfa(total.credit)}</strong></span><span>Manquants<strong>{fcfa(total.shortage)}</strong></span></div>
         {otherPending && <p className="form-note">D’autres gérants ont des prises à pointer. Votre point sera enregistré sur votre compte ; la dernière validation clôturera la journée entière.</p>}
         {!existing?.productTotals?.length && !otherPending && data.dailyProductReportVersion === 1 && <section className="secondary-section">
@@ -82,7 +120,7 @@ export function DailyPointForm({ date, close, notify }: { date: string; close: (
         {existing ? <div className="success-box"><ShieldCheck size={18} />Point de la journée enregistré et journée clôturée. {existing.note}</div> : <Field label="Rappels et justification des absences"><textarea className="input" rows={3} value={note} onChange={e => setNote(e.target.value)} placeholder="Indiquez les absences et les informations utiles au promoteur…" /></Field>}
         <ErrorMessage error={error} />
       </div>
-      <div className="form-footer"><Button type="button" variant="secondary" icon={Send} onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(recap(data, sheets, date))}`, '_blank', 'noopener,noreferrer')}>Partager le récapitulatif</Button>{!existing ? <Button type="submit" disabled={busy || synchronizing || !rows.length || invalid || (otherPending && !rows.some(r => r.pending.length))}>Enregistrer le point de la journée</Button> : includeProducts && !existing.productTotals?.length && <Button type="submit" disabled={busy || synchronizing || invalid}>Enregistrer le rapport produits</Button>}</div>
+      <div className="form-footer"><Button type="button" variant="secondary" icon={Send} onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(recap(data, sheets, date))}`, '_blank', 'noopener,noreferrer')}>Partager le récapitulatif</Button>{!existing ? <Button type="submit" disabled={busy || synchronizing || (!rows.length && !controlled) || invalid || (otherPending && !rows.some(r => r.pending.length))}>Enregistrer le point de la journée</Button> : includeProducts && !existing.productTotals?.length && <Button type="submit" disabled={busy || synchronizing || invalid}>Enregistrer le rapport produits</Button>}</div>
     </form>
   </Modal>;
 }

@@ -39,7 +39,7 @@ describe('complete daily, weekly and monthly reports', () => {
     const points = sections.find(s => s.title === 'Détail des points et encaissements')!;
     expect(points.rows).toHaveLength(2); expect(points.rows[0].slice(3, 11)).toEqual([2, 3000, 2000, 500, 2500, 100, 200, 200]);
     expect(sections.find(s => s.title === 'Détail de tous les clients à crédit')?.total?.at(-1)).toBe(200);
-    expect(sections.find(s => s.title.startsWith('Soldes gérants'))?.rows[0]).toEqual(['Gérant Un', 10000, 0, 0, 10000, 0, 0, 10000]);
+    expect(sections.find(s => s.title.startsWith('Soldes gérants'))?.rows[0]).toEqual(['Gérant Un', 10000, 0, 0, 0, 0, 10000, 0, 0, 0, 0, 10000]);
   });
   it('applies person filters to every financial section and excludes establishment-wide quantities from individual reports', () => {
     const d = fixture(), scoped = scopedReportData(d, 'm1', 'e1');

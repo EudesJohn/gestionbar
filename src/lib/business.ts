@@ -48,16 +48,19 @@ export function newPayPeriod(data: Data, e: Employee, month: string, id: string)
   return { id, employeeId: e.id, month, startsOn, endsOn, scheduledOn: shiftDate(endsOn, delayDays), delayDays, status: 'open', monthlySalary: e.salary, base: 0, bonus: 0, daysWorked: 0, unpaidDays: 0, suspensionDays: 0, deductions: 0, adjustments: 0, net: 0, reservations: [], adjustmentIds: [] };
 }
 export function calculatePeriod(data: Data, p: PayPeriod, bonus = 0): PayPeriod {
-  let unpaidDays = 0, suspensionDays = 0;
+  let unpaidDays = 0, suspensionDays = 0, dailyAbsenceDays = 0;
   for (let day = p.startsOn; day <= p.endsOn; day = shiftDate(day, 1)) {
     const suspended = data.punishments?.some(u => u.employeeId === p.employeeId && u.status === 'validated' && u.kind === 'suspension' && u.startsOn! <= day && u.endsOn! >= day);
     const absent = data.absences?.some(a => a.employeeId === p.employeeId && a.startsOn <= day && a.endsOn >= day);
-    if (suspended) suspensionDays++; if (suspended || absent) unpaidDays++;
+    const dailyAbsent = data.attendance?.some(a=>a.employeeId===p.employeeId&&a.date===day&&a.status==='absent');
+    if (suspended) suspensionDays++; if (suspended || absent || dailyAbsent) unpaidDays++;
+    if (dailyAbsent&&!suspended&&!absent) dailyAbsenceDays++;
   }
   const bounds = monthBounds(p.month);
-  const base = salaryForDays(p.monthlySalary, p.startsOn, p.endsOn, p.startsOn === bounds.start && p.endsOn === bounds.end, unpaidDays);
+  const dailyAbsenceAmount=dailyAbsenceDays*1000;
+  const base = Math.max(0,salaryForDays(p.monthlySalary, p.startsOn, p.endsOn, p.startsOn === bounds.start && p.endsOn === bounds.end, unpaidDays-dailyAbsenceDays)-dailyAbsenceAmount);
   let remaining = Math.floor(base * data.settings.deductionCap / 100);
-  const reservations = [...data.debts].filter(d => d.employeeId === p.employeeId && d.date <= p.endsOn && d.balance > 0).sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)).flatMap(d => {
+  const reservations = [...data.debts].filter(d => d.employeeId === p.employeeId && d.kind !== 'credit' && d.date <= p.endsOn && d.balance > 0).sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)).flatMap(d => {
     const held = (data.payPeriods || []).flatMap(x => x.reservations).filter(r => r.debtId === d.id).reduce((s,r) => s + r.amount - r.repaidExternally - r.settled,0);
     const amount = Math.min(Math.max(0,d.balance-held),remaining);remaining -= amount;
     return amount ? [{ debtId:d.id,amount,repaidExternally:0,settled:0,kind:data.punishments?.some(u=>u.debtId===d.id)?'fine' as const:d.kind,note:d.note }] : [];
@@ -65,7 +68,7 @@ export function calculatePeriod(data: Data, p: PayPeriod, bonus = 0): PayPeriod 
   const used = new Set((data.payPeriods || []).flatMap(x => x.adjustmentIds));
   const adjustments = (data.payAdjustments || []).filter(a=>a.employeeId===p.employeeId && a.month<=p.month && !used.has(a.id));
   const deduction = reservations.reduce((s,r)=>s+r.amount,0), adjustment = adjustments.reduce((s,a)=>s+a.amount,0);
-  return {...p,base,bonus,daysWorked:daysBetween(p.startsOn,p.endsOn)-unpaidDays,unpaidDays,suspensionDays,reservations,deductions:deduction,adjustments:adjustment,net:Math.max(0,base+bonus-deduction+adjustment),adjustmentIds:adjustments.map(a=>a.id)};
+  return {...p,base,bonus,daysWorked:daysBetween(p.startsOn,p.endsOn)-unpaidDays,unpaidDays,suspensionDays,dailyAbsenceDays,dailyAbsenceAmount,reservations,deductions:deduction,adjustments:adjustment,net:Math.max(0,base+bonus-deduction+adjustment),adjustmentIds:adjustments.map(a=>a.id)};
 }
 export const effectiveNet = (data:Data,p:PayPeriod) => (data.payCorrections || []).filter(c=>c.periodId===p.id).at(-1)?.replacementAmount ?? p.net;
 export const paidAmount = (data:Data,p:PayPeriod) => (data.salaryPayments || []).filter(s=>s.periodId===p.id).reduce((s,a)=>s+a.amount,0);

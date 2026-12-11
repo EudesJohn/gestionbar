@@ -9,7 +9,7 @@ export function createDemoData(): Data {
   const data = emptyData(); const date = today();
   const names = ['Aminata Bello', 'Grâce Adjovi', 'Priscille Dossou', 'Estelle Agossou', 'Mariam Sanni', 'Chantal Hounkpe', 'Rose Akakpo', 'Nadège Ahouansou'];
   const colors = ['#d8e8de', '#f0dfd6', '#e7e2f3', '#f3e7cb', '#dbe7f0', '#f1dce4', '#dfebd4', '#e6e0d6'];
-  data.employees = names.map((name, i): Employee => ({ id: uid(), name, phone: `+229 01 97 00 12 ${30 + i}`, sponsor: ['Mme Adjovi', 'M. Dossou', 'Mme Bello'][i % 3], hiredOn: shiftDate(date, -90 - i * 12), salary: i < 2 ? 35000 : 30000, status: 'active', color: colors[i], restDay: i >= 6 ? new Date(`${date}T12:00:00Z`).getUTCDay() : (new Date(`${date}T12:00:00Z`).getUTCDay() + 1 + i % 5) % 7 }));
+   data.employees = names.map((name, i): Employee => ({ id: uid(), name, phone: `+229 01 97 00 12 ${30 + i}`, sponsor: ['Mme Adjovi', 'M. Dossou', 'Mme Bello'][i % 3], hiredOn: shiftDate(date, -90 - i * 12), salary: i < 2 ? 35000 : 30000, status: 'active', color: colors[i], restDay: (new Date(`${date}T12:00:00Z`).getUTCDay() + 1 + i % 6) % 7 }));
   const catalog: [string, Product['category'], number, number, number, number][] = [
     ['Beaufort', 'Locale', 24, 450, 700, 186], ['Heineken', 'Importée', 24, 700, 1000, 72],
     ['Desperado canette', 'Importée', 24, 850, 1200, 18], ['Savana', 'Importée', 24, 700, 1000, 48],
@@ -43,7 +43,7 @@ export function createDemoData(): Data {
   data.debts.push({ id: settledId, employeeId: data.employees[0].id, date: shiftDate(date, -2), kind: 'credit', amount: 5000, balance: 0, note: 'M. Pascal — crédit régularisé' });
   data.settlements.push({ id: uid(), debtId: settledId, amount: 5000, date, method: 'momo', note: 'Règlement du client' });
   data.movements = data.products.map(p => ({ id: uid(), date: shiftDate(date, -14), productId: p.id, quantity: p.stock, type: 'supply', note: 'Stock de démonstration' }));
-  data.managerLedger.push({ id: uid(), managerId: 'demo-manager', date: shiftDate(date,-14), kind: 'entrust', merchandiseDelta: 10000000, cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: 'Valeur confiée de démonstration' });
+  data.managerLedger.push({ id: uid(), managerId: 'demo-manager', date: shiftDate(date,-14), kind: 'entrust', merchandiseDelta: 10000000, sobebraDelta: 5000000, otherDelta: 5000000, cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: 'Valeur confiée de démonstration' });
   for (const s of data.sheets) {
     const value = s.lines.reduce((sum,l)=>sum+l.received*l.price,0);
     const imported = s.lines.filter(l=>data.products.find(p=>p.id===l.productId)?.category==='Importée').reduce((sum,l)=>sum+l.sold*l.price,0);
@@ -60,8 +60,11 @@ export function createDemoData(): Data {
   let modern=upgradeDemoData(data);
   modern.products.find(p=>p.name==='Voddy')!.price=1000;
   modern.products.find(p=>p.name==='Voddy')!.stock=100;
-  modern.managerLedger.push({id:uid(),managerId:'demo-admin',date:shiftDate(date,-14),kind:'entrust',merchandiseDelta:10000000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Valeur confiée au compte administrateur de démonstration'});
+  modern.managerLedger.push({id:uid(),managerId:'demo-admin',date:shiftDate(date,-14),kind:'entrust',merchandiseDelta:10000000,sobebraDelta:5000000,otherDelta:5000000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Valeur confiée au compte administrateur de démonstration'});
   modern.settings.paymentDelayDays=5;
+  modern.dailyControlVersion=1;modern.attendanceStartsOn=date;modern.attendance??=[];
+  for(const employee of modern.employees)employee.attendanceFrom=date;
+  for(const entry of modern.managerLedger){if(entry.kind==='entrust'&&!entry.lines?.length){entry.sobebraDelta=Math.floor(entry.merchandiseDelta/2);entry.otherDelta=entry.merchandiseDelta-entry.sobebraDelta;}if(entry.kind==='sales'&&entry.sheetId){const sheet=modern.sheets.find(s=>s.id===entry.sheetId);if(sheet){entry.sobebraDelta=-(sheet.lines.filter(l=>modern.products.find(p=>p.id===l.productId)?.family==='sobebra').reduce((n,l)=>n+(l.amount||0),0));entry.otherDelta=entry.merchandiseDelta-entry.sobebraDelta;}}}
   // Physical movements reconcile the demo sales and the stock shown today.
   modern.movements=[];modern.inventoryBaselines=[];
   for(const p of modern.products){const sold=modern.sheets.flatMap(s=>s.lines).filter(l=>l.productId===p.id).reduce((s,l)=>s+l.sold,0);const at=`${shiftDate(date,-15)}T00:00:00.000Z`;modern.inventoryBaselines.push({productId:p.id,quantity:p.stock+sold,at});modern.movements.push({id:uid(),date:shiftDate(date,-15),productId:p.id,quantity:p.stock+sold,type:'supply',note:'Stock initial de démonstration',recordedAt:at});}
@@ -75,11 +78,15 @@ export function createDemoData(): Data {
     if(n>1)modern=applyCommand(modern,{type:'payroll.payment',payload:{id:uid(),periodId,amount:period.net,date:period.scheduledOn,method:'cash'}},admin);
   }
   const warning=uid();modern=applyCommand(modern,{type:'punishment.propose',payload:{id:warning,employeeId:modern.employees[1].id,date,month:date.slice(0,7),kind:'warning',amount:0,reason:'Rappel des horaires de prise de service'}},admin);
+  modern.dailyReceiptVersion=1;modern.dailyReceiptStartsOn=date;modern.dailyManagerPoints=[];
+  for (const e of modern.employees) if (modern.sheets.some(s=>s.employeeId===e.id&&s.date===date&&s.status==='validated')&&!modern.attendance!.some(a=>a.date===date&&a.employeeId===e.id)) modern.attendance!.push({id:uid(),employeeId:e.id,date,status:'worked',author:'demo-manager',createdAt:new Date().toISOString()});
   return modern;
 }
 export function upgradeDemoData(source:Data):Data {
-  if(source.featureVersion===4)return {...source,dailyProductReportVersion:1,pricingVersion:1,connectedManagerVersion:1,dailyCollectionVersion:1};
-  const data=structuredClone(source);data.featureVersion=4;data.dailyProductReportVersion=1;data.pricingVersion=1;data.connectedManagerVersion=1;data.dailyCollectionVersion=1;data.settings.paymentDelayDays??=5;
+  source=structuredClone(source);source.dailyReceiptVersion=1;source.dailyReceiptStartsOn||=today();source.dailyManagerPoints||=[];source.attendance||=[];
+  for(const sheet of source.sheets)if(sheet.date===today()&&sheet.status==='validated'&&!source.attendance.some(a=>a.date===sheet.date&&a.employeeId===sheet.employeeId))source.attendance.push({id:uid(),employeeId:sheet.employeeId,date:sheet.date,status:'worked',author:sheet.managerId||'demo-manager',createdAt:sheet.createdAt});
+  if(source.featureVersion===4){const upgraded={...source,dailyProductReportVersion:1,pricingVersion:1,connectedManagerVersion:1,dailyCollectionVersion:1,dailyControlVersion:1,attendanceStartsOn:source.attendanceStartsOn||today(),attendance:source.attendance||[],employees:source.employees.map(e=>({...e,attendanceFrom:e.attendanceFrom||today()}))};for(const entry of upgraded.managerLedger){if(entry.kind==='entrust'&&!entry.lines?.length){entry.sobebraDelta??=Math.floor(entry.merchandiseDelta/2);entry.otherDelta??=entry.merchandiseDelta-entry.sobebraDelta;}if(entry.kind==='sales'&&entry.sheetId&&entry.sobebraDelta===undefined){const sheet=upgraded.sheets.find(s=>s.id===entry.sheetId);if(sheet){entry.sobebraDelta=-(sheet.lines.filter(l=>upgraded.products.find(p=>p.id===l.productId)?.family==='sobebra').reduce((n,l)=>n+(l.amount||0),0));entry.otherDelta=entry.merchandiseDelta-entry.sobebraDelta;}}}return upgraded;}
+  const data=structuredClone(source);data.featureVersion=4;data.dailyProductReportVersion=1;data.pricingVersion=1;data.connectedManagerVersion=1;data.dailyCollectionVersion=1;data.dailyControlVersion=1;data.attendanceStartsOn=today();data.attendance??=[];for(const employee of data.employees)employee.attendanceFrom=today();data.settings.paymentDelayDays??=5;
   data.stockReceipts??=[];data.inventories??=[];data.inventoryBaselines??=[];data.punishments??=[];data.absences??=[];data.payPeriods??=[];data.salaryPayments??=[];data.payCorrections??=[];data.payAdjustments??=[];data.payslips??=[];
   for(const p of data.products){const packed=/beaufort|heineken|desperado|savana|budweiser|légende|blond/i.test(p.name);const factor=p.stockUnit==='case'?(p.pack>1?p.pack:packed?24:1):1;
     p.family=packed?'sobebra':'other';p.casePrice=packed?(p.stockUnit==='case'?p.price:p.price*(p.pack>1?p.pack:24)):undefined;
