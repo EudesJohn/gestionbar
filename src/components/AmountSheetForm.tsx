@@ -4,6 +4,7 @@ import { useStore } from '../store';
 import { managerBalance, managerFamilyBalance } from '../lib/domain';
 import { fcfa, today, uid } from '../lib/format';
 import { employedOn } from '../lib/attendance';
+import { closedDayProblem, managerStockProblems } from '../lib/action-feedback';
 import { ErrorMessage, Field, FormFooter, Input, Modal, Select } from './ui';
 
 export function AmountSheetForm({ date, close, notify }: { date: string; close: () => void; notify: (message: string) => void }) {
@@ -16,6 +17,7 @@ export function AmountSheetForm({ date, close, notify }: { date: string; close: 
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const balance = managerBalance(data, profile?.id || '');
   const families=managerFamilyBalance(data,profile?.id||'');const familyRequired=data.dailyControlVersion===1;const merchandiseValue=familyRequired?sobebraValue+otherValue:unclassifiedValue;
+  const stockProblems = profile ? managerStockProblems(data, profile, merchandiseValue, profile.role === 'admin', familyRequired ? otherValue : undefined, familyRequired) : [];
   return <Modal title="Nouvelle fiche journalière" description="Indiquez la valeur des produits pris dans chaque famille." onClose={() => !busy && close()}>
     <form onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError('');
@@ -32,7 +34,7 @@ export function AmountSheetForm({ date, close, notify }: { date: string; close: 
         <div className="info-box"><ShieldCheck size={19} /><p>Gérant de cette fiche : <strong>{profile?.name}</strong>. Total disponible : <strong>{fcfa(balance.merchandise)}</strong>. Indiquez les valeurs réellement prises dans chaque famille.</p></div>
         <p className="form-note">L’argent rapporté, les dépenses et les crédits seront renseignés pour chaque serveuse dans <strong>Point de la journée</strong>. Le manquant sera calculé à ce moment-là.</p>
         <ErrorMessage error={error} />
-      </div><FormFooter busy={busy} onClose={close} label="Enregistrer les produits pris" />
+      </div><FormFooter busy={busy} blocked={[...stockProblems, data.closures.some(point => point.date === sheetDate) && closedDayProblem(sheetDate), merchandiseValue <= 0 && { title: 'Montant à renseigner', reason: 'La valeur des produits pris doit être supérieure à zéro.', steps: ['Indiquez la valeur des produits réellement pris dans les champs de marchandise.'] }, !available.length && { title: 'Aucune serveuse disponible', reason: 'Aucune serveuse ne peut recevoir une prise à cette date.', steps: ['Vérifiez la date, les points déjà enregistrés et les présences. Si une embauche manque, faites-la approuver dans « Personnel ».'], action: { label: 'Vérifier le personnel', target: { page: 'team' } } }]} onClose={close} label="Enregistrer les produits pris" />
     </form>
   </Modal>;
 }

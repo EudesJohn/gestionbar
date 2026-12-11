@@ -2,15 +2,17 @@ import { useState } from 'react';
 import { useStore } from '../store';
 import { receivedValue, remainingValue, salesValue } from '../lib/domain';
 import { dateLabel, fcfa } from '../lib/format';
-import { Avatar, Badge, Button, ErrorMessage, Field, Input, Modal } from './ui';
+import { Avatar, Badge, Button, Empty, ErrorMessage, Field, Input, Modal } from './ui';
 import { lineAmount } from '../lib/business';
+import { requestResolution } from './ActionFeedback';
 
 export function SheetDetail({ id, close, notify }: { id: string; close: () => void; notify: (text: string) => void }) {
   const { data, profile, profiles, execute, pending } = useStore();
   const sheet = data.sheets.find(s => s.id === id)!;
-  const employee = data.employees.find(e => e.id === sheet.employeeId)!;
+  const employee = data.employees.find(e => e.id === sheet?.employeeId);
   const [reverse, setReverse] = useState(false); const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  if (!sheet || !employee) return <Modal title="Saisie supprimée" onClose={close}><Empty title="Cette saisie a été supprimée des calculs" text="Son original et le motif de la suppression restent disponibles dans Corrections · 5 h." /></Modal>;
   const amount = sheet.mode === 'amount';
   const pointSheets = sheet.collectionSheetId ? data.sheets.filter(s => s.status === 'validated' && s.collectionSheetId === sheet.collectionSheetId) : [sheet];
   const pointSheet = data.sheets.find(s => s.id === sheet.collectionSheetId) || sheet;
@@ -42,6 +44,6 @@ export function SheetDetail({ id, close, notify }: { id: string; close: () => vo
         <p className="form-note">{amount ? 'La marchandise revient en valeur au compte du gérant et les remises cash/Momo sont inversées.' : 'Les quantités sont réintégrées à la réserve.'} Les dettes non remboursées sont soldées par une écriture inverse. Une fiche avec règlement ou des fonds déjà déposés peut nécessiter une régularisation.</p>
         <ErrorMessage error={error} /><Button type="submit" variant="danger" disabled={busy}>Confirmer l’annulation</Button>
       </form>}
-    </div><div className="form-footer">{canCorrect && !reverse && <Button type="button" variant="danger" onClick={() => setReverse(true)}>Corriger cette fiche</Button>}<Button type="button" variant="secondary" disabled={busy} onClick={close}>Fermer</Button></div>
+    </div><div className="form-footer"><Button type="button" variant="secondary" onClick={() => requestResolution({page:'corrections'})}>Modifier ou supprimer · 5 h</Button>{canCorrect && !reverse && <Button type="button" variant="danger" onClick={() => setReverse(true)}>Corriger cette fiche</Button>}<Button type="button" variant="secondary" disabled={busy} onClick={close}>Fermer</Button></div>
   </Modal>;
 }

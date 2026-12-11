@@ -10,6 +10,7 @@
       "Sur ordinateur, utilisez le menu de gauche. Sur téléphone, ouvrez le menu en haut à gauche. Le nom de la page apparaît dans la barre du haut.",
       "L’administrateur prépare le personnel, les prix et le stock avant les premières ventes. Le gérant peut proposer une embauche, mais seule l’approbation de l’administrateur l’ajoute à l’effectif.",
       "Touchez une petite ampoule près d’un bouton, d’un champ ou d’un indicateur pour lire son explication. L’aide n’exécute jamais l’action du bouton.",
+      "Si une action est bloquée, cliquez ou touchez son bouton : la fenêtre Avant de continuer indique les causes, les étapes à suivre et propose d’ouvrir l’écran nécessaire. Au clavier, utilisez Tab puis Entrée ou Espace. Fermez l’étape préalable avec Revenir à ma saisie pour retrouver les informations déjà saisies.",
       "Ouvrez votre profil en haut à droite pour consulter votre rôle et vous déconnecter."
     ],
     "checks": [
@@ -127,8 +128,8 @@
   {
     "id": "closure",
     "title": "Clôturer une journée et corriger une fiche",
-    "summary": "Rapprochez les fiches avant de verrouiller définitivement la journée.",
-    "roles": "Administrateur et gérant ; corrections du gérant sur une journée encore ouverte",
+    "summary": "Validez la journée et corrigez les erreurs pendant les 5 heures suivant l’enregistrement initial.",
+    "roles": "Administrateur : opérations autorisées ; gérant : ses propres saisies de gestion quotidienne",
     "steps": [
       "Ouvrez Point de la journée depuis le tableau de bord ou Fiche du jour, après avoir choisi la bonne date.",
       "Vérifiez les noms, les situations et les montants. La validation reste bloquée si le point d’une serveuse manque, même lorsque son chiffre est nul.",
@@ -136,11 +137,17 @@
       "Le cash et le Momo restent les sommes réellement remises. Le classement Sobebra / Autres produits ne crée pas une nouvelle recette.",
       "Choisissez Valider le point de la journée. Les deux comptes de marchandises du gérant diminuent aussitôt. Si plusieurs gérants ont enregistré des points individuels, la dernière validation clôture la journée entière.",
       "Cochez Compléter le rapport quotidien des produits et saisissez les quantités totales vendues, toutes serveuses confondues. Leur valeur doit correspondre au total des fiches. Vous pouvez aussi revenir après le point pour compléter ces quantités une seule fois.",
-      "Téléchargez Fiche journalière PDF pour imprimer les noms de toutes les serveuses, le cash, le Momo, les manquants, les dettes clients, les repos, les absences et les totaux. Un point validé reste verrouillé."
+      "Téléchargez Fiche journalière PDF pour imprimer les noms de toutes les serveuses, le cash, le Momo, les manquants, les dettes clients, les repos, les absences et les totaux.",
+      "Pour corriger une opération, ouvrez Corrections · 5 h dans le menu. La liste affiche l’enregistrement initial, l’heure limite et les minutes restantes. Choisissez Modifier ou Supprimer, renseignez un motif de 5 à 500 caractères et confirmez. Vous pouvez corriger un point déjà validé dans ce délai si les opérations liées restent cohérentes.",
+      "Le délai couvre les points individuels, prises, présences, points de journée et quantités produits, remises au gérant, répartitions de stock, approvisionnements, inventaires, dépôts, dettes manuelles, remboursements, punitions, absences de paie, primes, paiements et corrections de paie. Les dettes automatiques se corrigent depuis leur point ou sanction d’origine.",
+      "Les corrections recalculent les opérations liées : stock, argent, dettes, points et paie. Si une opération suivante ne peut plus être validée, le serveur refuse la correction et conserve toutes les données. Vérifiez la saisie liée indiquée avant de réessayer.",
+      "L’original, l’auteur, le motif et les versions précédentes restent dans l’historique. Les anciens bulletins sont consultables comme archives avant correction ; les rapports utilisent les données corrigées."
     ],
     "checks": [
       "À partir de l’activation du pointage, la clôture exige une situation pour toute l’équipe approuvée, même les jours sans vente. Le repos hebdomadaire est contrôlé et une absence entraîne une retenue de 1 000 FCFA par jour.",
-      "La clôture verrouille les saisies ordinaires. Relisez la date et les fiches avant de confirmer."
+      "Les 5 heures commencent à la première confirmation de l’opération par le serveur. Modifier la saisie ne relance jamais ce délai. À l’heure limite, la modification et la suppression sont interdites pour tous les comptes, administrateur compris.",
+      "Une correction nécessite Internet, une session active et aucune opération en attente. Elle n’est pas placée dans la file hors connexion : synchronisez d’abord vos saisies. Les écritures antérieures à l’activation du journal ne reçoivent pas un nouveau délai.",
+      "Les dossiers du personnel, le catalogue, les comptes utilisateurs et les paramètres restent modifiables au-delà de 5 heures. Les anciennes opérations conservent leurs références et tarifs."
     ],
     "example": "Total de 1 000 000 FCFA, dont 300 000 d’autres produits : Sobebra = 700 000. Les recettes ne sont pas additionnées une deuxième fois."
   },
@@ -153,7 +160,8 @@
       "L’administrateur crée d’abord un compte Gérant dans Paramètres → Comptes & rôles, puis le sélectionne dans Compte du gérant.",
       "Le stock Sobebra et le stock Autres produits apparaissent en premier, avec leur total, comme sur le tableau de bord. Cash détenu, Momo détenu et valeur totale à justifier apparaissent ensuite.",
       "Avec Confier des casiers, ajoutez les produits et les quantités remis sous sa responsabilité. La valeur est calculée au prix de vente.",
-      "Les points individuels enregistrent le cash et le Momo remis sur le compte de la personne connectée. Dans Point de la journée, le sélecteur indique le nombre de points par compte et ouvre celui qui contient les saisies si votre compte est vide. La validation déduit la marchandise par famille. Un stock confié insuffisant ou non réparti est expliqué avant validation ; vérifiez les marchandises réellement confiées et leur répartition dans Compte du gérant.",
+      "Les points individuels enregistrent le cash et le Momo remis sur le compte de la personne connectée. Dans Point de la journée, le sélecteur indique le nombre de points par compte et ouvre celui qui contient les saisies si votre compte est vide. La validation déduit la marchandise par famille. Au clic sur Valider, un stock confié insuffisant et un stock non réparti sont expliqués ensemble. Les boutons de correction ouvrent le compte concerné tout en conservant la saisie du point.",
+      "Exemple de blocage : si le compte admin dispose de 55 080 FCFA non répartis, l’administrateur doit classer ce solde entre Sobebra et Autres produits. Si le total du point dépasse aussi 55 080 FCFA, il doit vérifier les montants et les marchandises réellement confiées. Une remise à zéro des saisies ne réapprovisionne pas le compte et ne répartit pas ce stock.",
       "Quand le promoteur reçoit réellement de l’argent, choisissez Enregistrer un dépôt. Indiquez Cash ou Mobile Money, le montant et une référence ou un destinataire.",
       "Utilisez Inventaire en valeur pour comparer la valeur de vente de la marchandise réellement restante à la valeur attendue.",
       "Relisez l’historique du compte. L’administrateur peut corriger une remise ou un dépôt par une annulation motivée qui conserve l’original."

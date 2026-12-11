@@ -3,12 +3,14 @@ import { Check, Download, Plus } from 'lucide-react';
 import { useStore } from '../store';
 import { attendanceLabels } from '../lib/attendance';
 import { dailyReceiptProgress } from '../lib/daily-receipts';
-import { activeSheets, managerFamilyBalance, summary } from '../lib/domain';
+import { activeSheets, summary } from '../lib/domain';
 import { dateLabel, fcfa, today, uid } from '../lib/format';
 import { exportDailyReceipt } from '../lib/daily-receipt-export';
 import type { AttendanceStatus, ClientCredit } from '../types';
 import { Badge, Button, ErrorMessage, Field, FormFooter, Input, Modal, Select } from './ui';
 import { DailyPointForm } from './DailyPointForm';
+import { busyProblem, closedDayProblem, creditProblems, managerStockProblems } from '../lib/action-feedback';
+import type { ActionProblem } from '../lib/action-feedback';
 
 const amounts = { type: 'number', min: 0, max: 1_000_000_000, step: 1, inputMode: 'numeric' } as const;
 type Props = { date: string; close: () => void; notify: (text: string) => void };
@@ -46,7 +48,7 @@ export function DailyEmployeeForm({ date, close, notify }: Props) {
         <p className="form-note">{available.length} serveuse(s) encore à renseigner · Gérant : {profile?.name}</p>
         {available.length ? <>
           <Field label="Serveuse"><Select value={employeeId} onChange={e => { setEmployeeId(e.target.value); reset(); }} required><option value="">Choisir une serveuse</option>{available.map(row => <option key={row.employee.id} value={row.employee.id}>{row.employee.name}</option>)}</Select></Field>
-          <Field label="Situation de la serveuse"><Select value={status} onChange={e => setChoice(e.target.value as AttendanceStatus)} disabled={!!saved} required><option value="">Choisir une situation</option>{Object.entries(attendanceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
+          <Field label="Situation de la serveuse"><Select value={status} onChange={e => setChoice(e.target.value as AttendanceStatus)} disabled={!!saved} blocked={{ title: 'Présence déjà enregistrée', reason: 'La situation de cette serveuse a déjà été enregistrée pour cette date.', steps: ['Conservez cette situation pour terminer son point. Pour la corriger, demandez à l’administrateur de vérifier le point de cette journée.'] }} required><option value="">Choisir une situation</option>{Object.entries(attendanceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
           {status === 'worked' && <>
             <div className="form-grid"><Field label="Cash remis (FCFA)"><Input key={`${entryDate}:${employeeId}:cash`} {...amounts} value={cash} onChange={e => setCash(Number(e.target.value))} required /></Field><Field label="Momo remis (FCFA)"><Input key={`${entryDate}:${employeeId}:momo`} {...amounts} value={momo} onChange={e => setMomo(Number(e.target.value))} required /></Field></div>
             <Field label="Manquant (FCFA)" hint="Indiquez 0 s’il n’y a aucun manquant. Ce montant sera pris en compte dans la paie."><Input key={`${entryDate}:${employeeId}:shortage`} {...amounts} value={shortage} onChange={e => setShortage(Number(e.target.value))} required /></Field>
@@ -56,7 +58,7 @@ export function DailyEmployeeForm({ date, close, notify }: Props) {
               <Field label={`Montant dû par le client ${index + 1} (FCFA)`}><Input {...amounts} min={1} value={client.amount} onChange={e => setClients(rows => rows.map((row, i) => i === index ? { ...row, amount: Number(e.target.value) } : row))} required /></Field>
               <Button type="button" variant="ghost" onClick={() => setClients(rows => rows.filter((_, i) => i !== index))}>Retirer cette dette client</Button>
             </section>)}
-            <Button type="button" variant="secondary" icon={Plus} disabled={!data.settings.creditAllowed || clients.length >= 20} onClick={() => setClients(rows => [...rows, { client: '', contact: '', amount: 0 }])}>Ajouter une dette client</Button>
+            <Button type="button" variant="secondary" icon={Plus} blocked={creditProblems(data.settings.creditAllowed, clients.length, profile?.role === 'admin')} onClick={() => setClients(rows => [...rows, { client: '', contact: '', amount: 0 }])}>Ajouter une dette client</Button>
             <p className="form-note">La dette reste à la charge du client. Le nom de la serveuse sert au suivi ; cette dette n’est pas retenue sur son salaire.</p>
             <div className="calculation-result"><span>Total déclaré<small>Cash + Momo + manquant + dettes clients</small></span><strong>{fcfa(cash + momo + shortage + credits)}</strong></div>
           </>}
@@ -65,14 +67,14 @@ export function DailyEmployeeForm({ date, close, notify }: Props) {
         </> : <p className="success-box"><Check size={18} /> Toutes les serveuses sont renseignées pour cette journée.</p>}
         <ErrorMessage error={error} />
       </div>
-      {available.length ? <FormFooter busy={busy || synchronizing} onClose={close} label="Enregistrer et passer à la suivante" /> : <div className="form-footer"><Button type="button" onClick={() => setFinish(true)}>Terminer le point de la journée</Button></div>}
+      {available.length ? <FormFooter busy={busy || synchronizing} blocked={[data.closures.some(point => point.date === entryDate) && closedDayProblem(entryDate), data.dailyManagerPoints?.some(point => point.date === entryDate && point.managerId === profile?.id) && { title: 'Point du compte déjà validé', reason: 'Les montants de votre compte sont verrouillés pour cette journée.', steps: ['Consultez le point enregistré et demandez à l’administrateur une régularisation si nécessaire.'], action: { label: 'Consulter le point', target: { modal: 'closure', date: entryDate } } }]} onClose={close} label="Enregistrer et passer à la suivante" /> : <div className="form-footer"><Button type="button" onClick={() => setFinish(true)}>Terminer le point de la journée</Button></div>}
     </form>
   </Modal>;
 }
 
-export function DailyReceiptPoint({ date, close, notify }: Props) {
+export function DailyReceiptPoint({ date, close, notify, initialManagerId }: Props & { initialManagerId?: string }) {
   const { data, profile, profiles, execute, busy: synchronizing } = useStore();
-  const [selectedManagerId, setManagerId] = useState('');
+  const [selectedManagerId, setManagerId] = useState(initialManagerId || '');
   const [other, setOther] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -87,11 +89,15 @@ export function DailyReceiptPoint({ date, close, notify }: Props) {
   const totals = summary(sheets);
   const total = totals.sales;
   const otherValue = point?.other ?? Number(other);
-  const balance = managerFamilyBalance(data, managerId);
-  const stockError = point ? '' : total > balance.merchandise
-    ? `Le total déclaré (${fcfa(total)}) dépasse la marchandise confiée encore disponible (${fcfa(balance.merchandise)}). Dans Compte du gérant, enregistrez les marchandises réellement confiées à ce compte avant de valider le point.`
-    : total > 0 && balance.unallocated !== 0 ? `Le solde de marchandise (${fcfa(balance.merchandise)}) doit être réparti entre Sobebra et Autres produits dans Compte du gérant avant de valider le point.` : '';
   const managers = [...new Map([...activeSheets(data, date).flatMap(s => s.managerId ? [{ id: s.managerId, name: 'Gérant', role: 'manager' as const }] : []), ...profiles, ...(profile ? [profile] : [])].map(p => [p.id, p])).values()].filter(p => p.role !== 'pending');
+  const stockProblems = point ? [] : managerStockProblems(data, managers.find(manager => manager.id === managerId) || { id: managerId, name: profile?.name || 'Gérant' }, total, profile?.role === 'admin', other === '' ? undefined : Number(other));
+  const stockError = stockProblems.map(problem => problem.reason).join(' ');
+  const blockers: ActionProblem[] = [
+    ...stockProblems,
+    ...(missing.length ? [{ title: 'Points individuels incomplets', reason: `Il reste à renseigner : ${missing.map(row => row.employee.name).join(', ')}.`, steps: ['Enregistrez le point, le repos ou l’absence de chaque serveuse avant de valider la journée.'], action: { label: 'Renseigner les serveuses manquantes', target: { modal: 'sheet' as const, date } } }] : []),
+    ...(other === '' ? [{ title: 'Montant des autres produits manquant', reason: 'La valeur des autres produits vendus doit être indiquée.', steps: ['Renseignez « Autres produits vendus (FCFA) ». Saisissez 0 s’il n’y en a pas.'] }] : !Number.isSafeInteger(Number(other)) || Number(other) < 0 || Number(other) > total ? [{ title: 'Répartition à corriger', reason: `Le montant des autres produits doit être un entier compris entre 0 et ${fcfa(total)}.`, steps: ['Corrigez le champ « Autres produits vendus (FCFA) » selon le comptage réel. Sobebra est calculé par différence.'] }] : []),
+    ...(!sheets.length && daySheets.length ? [{ title: 'Points sur un autre compte', reason: 'Les points de cette journée sont enregistrés sur un autre compte.', steps: ['Dans « Compte du gérant », sélectionnez le compte qui indique des points, puis vérifiez ses montants.'] }] : []),
+  ];
   const rows = progress.map(row => ({ ...row, totals: summary(row.sheets.filter(s => s.managerId === managerId && s.entrySource === 'daily_receipt')) }));
   const download = async () => {
     setBusy(true); setError('');
@@ -117,7 +123,7 @@ export function DailyReceiptPoint({ date, close, notify }: Props) {
         <p className="form-note">{progress.length - missing.length} / {progress.length} serveuses renseignées. Chaque serveuse doit avoir un point, un repos ou une absence.</p>
         <div className="table-scroll"><table><thead><tr><th>Serveuse</th><th>Situation</th><th>Cash remis</th><th>Momo</th><th>Manquant</th><th>Dettes clients</th><th>Total déclaré</th></tr></thead><tbody>{rows.map(row => <tr key={row.employee.id}><td>{row.employee.name}</td><td>{row.attendance ? attendanceLabels[row.attendance.status] : 'À renseigner'}{!row.complete && <Badge tone="orange">Incomplet</Badge>}</td><td>{fcfa(row.totals.cash)}</td><td>{fcfa(row.totals.momo)}</td><td>{fcfa(row.totals.shortage)}</td><td>{fcfa(row.totals.credit)}</td><td>{fcfa(row.totals.sales)}</td></tr>)}</tbody><tfoot><tr><td>TOTAL</td><td /><td>{fcfa(totals.cash)}</td><td>{fcfa(totals.momo)}</td><td>{fcfa(totals.shortage)}</td><td>{fcfa(totals.credit)}</td><td>{fcfa(total)}</td></tr></tfoot></table></div>
         {missing.length > 0 && <p className="form-error" role="alert">À renseigner : {missing.map(row => row.employee.name).join(', ')}. Utilisez « Enregistrer le point d’une serveuse ».</p>}
-        <ErrorMessage error={stockError} />
+        <ErrorMessage error={stockError} problems={stockProblems} />
         {point ? <div className="success-box"><Check size={18} /> Point de ce gérant validé. Les montants sont verrouillés.</div> : <Field label="Autres produits vendus (FCFA)" hint="Après le comptage, indiquez la valeur des autres produits vendus. Mettez 0 s’il n’y en a pas."><Input {...amounts} max={total} value={other} onChange={e => setOther(e.target.value)} required /></Field>}
         <div className="mini-totals"><span>Sobebra<strong>{fcfa(total - otherValue)}</strong></span><span>Autres produits<strong>{fcfa(otherValue)}</strong></span><span>Total de la journée<strong>{fcfa(total)}</strong></span></div>
         <p className="form-note">La répartition conserve le total et les sommes remises en cash et Momo. À la validation, elle diminue les deux comptes de marchandises du gérant.</p>
@@ -125,7 +131,7 @@ export function DailyReceiptPoint({ date, close, notify }: Props) {
         {point && data.closures.some(c => c.date === date && !c.productTotals?.length) && <Button type="button" variant="ghost" onClick={() => setProducts(true)}>Compléter les quantités vendues par produit</Button>}
         <ErrorMessage error={error} />
       </div>
-      <div className="form-footer"><Button type="button" variant="secondary" onClick={close}>Fermer</Button>{point ? <Button type="button" icon={Download} disabled={busy} onClick={() => void download()}>Fiche journalière PDF</Button> : <Button type="submit" disabled={busy || synchronizing || missing.length > 0 || !!stockError || other === '' || Number(other) > total}>Valider le point de la journée</Button>}</div>
+      <div className="form-footer"><Button type="button" variant="secondary" onClick={close}>Fermer</Button>{point ? <Button type="button" icon={Download} disabled={busy} onClick={() => void download()}>Fiche journalière PDF</Button> : <Button type="submit" blocked={busy || synchronizing ? busyProblem : blockers}>Valider le point de la journée</Button>}</div>
     </form>
   </Modal>;
 }

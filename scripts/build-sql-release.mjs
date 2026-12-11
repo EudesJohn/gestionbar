@@ -49,7 +49,8 @@ const stages = [
     file: '202612070012_stock_corrections.sql',
     installed: [table('stock_reversals'), table('inventory_sales_daily'), ...['inventory_statistics(date,date,text)', 'apply_command_payroll_v4(uuid,jsonb)', 'get_snapshot_payroll_v4()'].map(routine)],
   },
-  { file: '202612080013_live_qa_corrections.sql' },
+  // Migration 021 has already incorporated and wrapped the stock handler.
+  { file: '202612080013_live_qa_corrections.sql', installed: [routine('apply_command_pre_021(uuid,jsonb)')] },
   {
     file: '202612090014_daily_product_totals.sql',
     installed: [column('day_closures', 'product_totals'), routine('prepare_daily_product_totals(date,jsonb)'), routine('apply_command_before_014(uuid,jsonb)'), routine('get_snapshot_before_014()')],
@@ -61,6 +62,7 @@ const stages = [
   { file: '202612100018_daily_collection_and_repeat_issues.sql', installed: [column('daily_sheets','collection_status'),column('daily_sheets','collection_sheet_id'),routine('apply_command_pre_018(uuid,jsonb)'),routine('get_snapshot_pre_018()')] },
   { file: '202612110019_daily_control_employee_approval_and_manager_families.sql', installed: [table('attendance_records'), column('bar_settings','attendance_starts_on'), column('employees','approval_status'), column('manager_ledger','sobebra_delta'), column('manager_ledger','other_delta'), routine('apply_command_pre_019(uuid,jsonb)'), routine('get_snapshot_pre_019()')] },
   { file: '202612110020_direct_daily_receipts.sql', installed: [table('manager_daily_points'), column('bar_settings','daily_receipt_starts_on'), column('daily_sheets','entry_source'), routine('apply_command_pre_020(uuid,jsonb)'), routine('get_snapshot_pre_020()')] },
+  { file: '202612110021_five_hour_operation_corrections.sql', installed: [table('operation_records'),table('operation_changes'),table('operation_revisions'),table('operation_runtime'),table('operation_documents'),routine('apply_command_pre_021(uuid,jsonb)'),routine('get_snapshot_pre_021()')] },
 ];
 
 function migrationBody(sql, name) {
@@ -71,7 +73,7 @@ function migrationBody(sql, name) {
 }
 
 export async function buildSqlRelease() {
-  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 020.
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 021.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -130,7 +132,7 @@ end $etape_${number}$;`);
 do $verification$
 declare target text;
 begin
-  foreach target in array array['manager_ledger','manager_inventories','legacy_product_units','legacy_movement_units','stock_receipts','inventory_sessions','inventory_lines','inventory_baselines','punishments','unpaid_absences','pay_periods','pay_reservations','pay_adjustments','pay_adjustment_allocations','salary_payments','payslips','pay_corrections','stock_reversals','attendance_records','manager_daily_points','debt_recoveries'] loop
+  foreach target in array array['manager_ledger','manager_inventories','legacy_product_units','legacy_movement_units','stock_receipts','inventory_sessions','inventory_lines','inventory_baselines','punishments','unpaid_absences','pay_periods','pay_reservations','pay_adjustments','pay_adjustment_allocations','salary_payments','payslips','pay_corrections','stock_reversals','attendance_records','manager_daily_points','debt_recoveries','operation_records','operation_changes','operation_revisions','operation_runtime','operation_documents'] loop
     if not coalesce((select relrowsecurity from pg_class where oid=to_regclass('public.' || target)), false)
        or has_table_privilege('anon', to_regclass('public.' || target), 'INSERT,UPDATE,DELETE,TRUNCATE')
        or has_table_privilege('authenticated', to_regclass('public.' || target), 'INSERT,UPDATE,DELETE,TRUNCATE') then
@@ -152,7 +154,7 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-   'Livraison SQL 006 a 020 terminee' as resultat,
+    'Livraison SQL 006 a 021 terminee' as resultat,
    public.priced_amount(3, 1000, 3) = 1000 as lot_trois_ok,
    public.priced_amount(6, 1000, 3) = 2000 as lot_six_ok,
   public.bottles(10, 2, 24) = 242 as conversion_242_ok,

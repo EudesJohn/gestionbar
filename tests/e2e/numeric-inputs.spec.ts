@@ -40,6 +40,10 @@ test('product prices start empty while positive price validation and calculated 
   await expect(dialog.getByLabel('Bouteilles par casier', { exact: true })).toHaveValue('24');
   await dialog.getByLabel('Nom du produit', { exact: true }).fill('Produit saisie rapide');
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  const validation = page.getByRole('dialog', { name: 'Avant de continuer', exact: true });
+  await expect(validation).toContainText('Prix de vente unitaire (FCFA)');
+  await validation.getByRole('button', { name: 'Corriger ce champ', exact: true }).click();
+  await expect(price).toBeFocused();
   await expect(dialog).toBeVisible();
   expect(await price.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
   await price.pressSequentially('500');

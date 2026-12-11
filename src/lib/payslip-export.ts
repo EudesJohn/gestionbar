@@ -5,7 +5,7 @@ export async function payslipPdf(slip:Payslip,barName:string,provisional=false){
   const {jsPDF}=await import('jspdf');const {default:autoTable}=await import('jspdf-autotable');const pdf=new jsPDF({format:'a4',unit:'mm'});const s=slip.snapshot,p=s.period;
   const text=(v:unknown)=>String(v??'').replace(/[\u202f\u00a0]/g,' ');
   pdf.setTextColor('#143d32');pdf.setFontSize(19);pdf.text(text(s.organization?.barName||barName),15,18);pdf.setFontSize(13);pdf.text('Fiche de paie',15,27);pdf.setFontSize(9);
-  pdf.text(text(`${provisional?'PROVISOIRE — ':''}${slip.number}`),15,34);pdf.text(text(`${s.employee.name} | Embauche : ${dateLabel(s.employee.hiredOn)}`),15,42);
+  pdf.text(text(`${slip.archived?'ARCHIVE AVANT CORRECTION — ':''}${provisional?'PROVISOIRE — ':''}${slip.number}`),15,34);pdf.text(text(`${s.employee.name} | Embauche : ${dateLabel(s.employee.hiredOn)}`),15,42);
   pdf.text(text(`Travail : ${dateLabel(p.startsOn)} au ${dateLabel(p.endsOn)}`),15,48);pdf.text(text(`À payer le ${dateLabel(p.scheduledOn)} | Paiement réel : ${s.actualPaidOn?dateLabel(s.actualPaidOn):'Non effectué'}`),15,54);
   const rows:(string|number)[][]=[['Salaire mensuel de référence',fcfa(p.monthlySalary)],['Jours travaillés',p.daysWorked],['Jours non rémunérés (dont mise à pied)',`${p.unpaidDays} (dont ${p.suspensionDays})`],['Salaire de la période',fcfa(p.base)],['Ventes déclarées de la période',fcfa(s.sales)],['Cash / Momo de la période',`${fcfa(s.cash)} / ${fcfa(s.momo)}`]];
   if (p.dailyAbsenceDays) rows.push([`N’a pas travaillé : ${p.dailyAbsenceDays} jour(s) × 1 000 FCFA (déjà déduit du salaire de période)`, fcfa(p.dailyAbsenceAmount || 0)]);

@@ -16,6 +16,10 @@ import { priceLabel } from './lib/business';
 import { errorHelp } from './lib/help';
 import { HelpTip } from './components/Help';
 import type { QuantityView } from './components/ProductStockOverview';
+import { useResolutionRequest } from './components/ActionFeedback';
+import type { ResolutionTarget } from './lib/action-feedback';
+import { busyProblem } from './lib/action-feedback';
+import { ResolutionWorkspace } from './components/ResolutionWorkspace';
 
 const navigation = [
   { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
@@ -28,6 +32,7 @@ const navigation = [
   { id: 'punishments', label: 'Punitions', icon: ShieldCheck },
   { id: 'payroll', label: 'Salaires', icon: BookOpen },
   { id: 'reports', label: 'Rapports', icon: ChartNoAxesCombined },
+  { id: 'corrections', label: 'Corrections · 5 h', icon: RefreshCw },
 ] as const;
 const roles = { admin: 'Administrateur', manager: 'Gérant', pending: 'Accès en attente' };
 export function App() {
@@ -41,6 +46,13 @@ export function App() {
   const [manualSection, setManualSection] = useState('start');
   useManualRequest(section => { setManualSection(section); setHelp(true); });
   const [reconnecting, setReconnecting] = useState(false);
+  const [resolutions, setResolutions] = useState<{ id: number; target: ResolutionTarget }[]>([]);
+  const nextResolution = useRef(0);
+  useResolutionRequest(target => {
+    if ('manual' in target) { setManualSection(target.manual); setHelp(true); }
+    else if ('reconnect' in target) setReconnecting(true);
+    else { const id = nextResolution.current++; setResolutions(current => [...current, { id, target }]); }
+  });
   const serviceWorker = useRef<ServiceWorkerRegistration | undefined>(undefined);
   const openedBulletin=useRef('');
   const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW({
@@ -63,15 +75,15 @@ export function App() {
   useEffect(() => { if (!toast || toastError) return; const timer = setTimeout(() => setToast(''), 4500); return () => clearTimeout(timer); }, [toast, toastError]);
   useEffect(() => { const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); setSearch(v => !v); } if (e.key === 'Escape') setSidebar(false); }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
   useEffect(() => {
-    setModal(null); setNotifications(false); setSearch(false); setSidebar(false);
+    setModal(null); setNotifications(false); setSearch(false); setSidebar(false); setResolutions([]);
     setPage('dashboard');
     setSelectedManagerId('');
     setQuantityView({ period: 'day' });
   }, [profile?.id, profile?.role]);
-  useEffect(()=>{const id=new URLSearchParams(window.location.search).get('bulletin');if(!id||openedBulletin.current===id||!profile)return;const slip=data.payslips?.find(s=>s.id===id);if(slip){openedBulletin.current=id;setPage('payroll');setModal({type:'payroll',id:slip.snapshot.employee.id,month:slip.snapshot.period.month,slip:id});}},[data.payslips,profile]);
+  useEffect(()=>{const id=new URLSearchParams(window.location.search).get('bulletin');if(!id||openedBulletin.current===id||!profile)return;const slip=[...(data.payslips||[]),...(data.payslipArchives||[])].find(s=>s.id===id);if(slip){openedBulletin.current=id;setPage('payroll');setModal({type:'payroll',id:slip.snapshot.employee.id,month:slip.snapshot.period.month,slip:id});}},[data.payslips,data.payslipArchives,profile]);
   const updateNotice = needRefresh ? <div className="update-banner" role="status">Une nouvelle version est disponible.<Button onClick={() => void updateServiceWorker(true)}>Mettre à jour</Button></div> : null;
   if (loading) return <><div className="loading-screen"><span className="brand-icon"><Wine size={30} /></span><h1>Comptoir<span>.</span></h1><p>Votre bar prend place…</p><span className="loader" /></div>{updateNotice}</>;
-  if (!profile || !['admin', 'manager'].includes(profile.role)) return <HelpScope value="start"><Login error={error} />{updateNotice}{help && <UserManual initialSection={manualSection} close={() => setHelp(false)} />}</HelpScope>;
+  if (!profile || !['admin', 'manager'].includes(profile.role)) return <HelpScope value="start"><Login error={error} />{updateNotice}{help && <UserManual initialSection={manualSection} close={() => setHelp(false)} />}{reconnecting && <Reconnect close={() => setReconnecting(false)} />}</HelpScope>;
   const currentLabel = page === 'settings' ? 'Paramètres' : navigation.find(n => n.id === page)?.label;
   const managers = [profile, ...store.profiles.filter(account => account.id !== profile.id)].filter(account => account.role === 'manager' || (account.id === profile.id && account.role === 'admin' && data.connectedManagerVersion === 1));
   const managerId = profile.role === 'manager' ? profile.id : managers.find(account => account.id === selectedManagerId)?.id || managers.find(account => data.managerLedger.some(entry => entry.managerId === account.id))?.id || managers[0]?.id || '';
@@ -106,6 +118,7 @@ export function App() {
     {modal && <Forms modal={modal} date={date} close={() => setModal(null)} open={setModal} notify={notify} />}
     {toast && <div className={`toast ${toastError ? 'toast-error' : ''}`} role={toastError ? 'alert' : 'status'}><span>{toastError ? <CircleHelp size={17} /> : <Check size={17} />}</span>{toast}{toastError && <HelpTip content={errorHelp(toast, page)} />}<ActionButton aria-label="Fermer la notification" onClick={() => setToast('')}><X size={16} /></ActionButton></div>}
     {updateNotice}
+    {resolutions.map(resolution => <ResolutionWorkspace key={resolution.id} target={resolution.target} notify={notify} close={() => setResolutions(current => current.filter(item => item.id !== resolution.id))} />)}
     {reconnecting && <Reconnect close={() => setReconnecting(false)} />}
     {search && <Modal title="Retrouvez l’essentiel" description="Une serveuse, un produit ou un espace de travail." onClose={() => setSearch(false)}><div className="modal-body"><SearchInput value={query} onChange={setQuery} placeholder="Que recherchez-vous ?" /><div className="search-results">{visibleNavigation.filter(n => n.label.toLowerCase().includes(query.toLowerCase())).map(n => <ActionButton key={n.id} onClick={() => navigate(n.id)}><n.icon size={18} /><span>{n.label}<small>Espace de travail</small></span><ChevronRight size={15} /></ActionButton>)}{query && data.employees.filter(e => e.name.toLowerCase().includes(query.toLowerCase())).slice(0, 5).map(e => <ActionButton key={e.id} onClick={() => { setSearch(false); setModal({ type: 'employee-detail', id: e.id }); }}><Avatar name={e.name} size="sm" color={e.color} /><span>{e.name}<small>Personnel</small></span><ChevronRight size={15} /></ActionButton>)}{query && data.products.filter(p => p.name.toLowerCase().includes(query.toLowerCase())).slice(0, 5).map(p => <ActionButton key={p.id} onClick={() => navigate('products')}><Wine size={18} /><span>{p.name}<small>{priceLabel(p)} · {p.stock} en réserve</small></span><ChevronRight size={15} /></ActionButton>)}</div></div></Modal>}
     {notifications && <Modal title="Vos notifications" description="Les points à suivre pour votre établissement." onClose={() => setNotifications(false)}><div className="modal-body notification-list">
@@ -125,7 +138,7 @@ function Login({ error: initialError }: { error: string }) {
       <Field label="Mot de passe"><Input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Votre mot de passe" /></Field>
       <ErrorMessage error={error || initialError} />
       <Button type="submit" disabled={busy}>{busy ? 'Ouverture…' : online ? 'Se connecter' : 'Déverrouiller hors connexion'}<ChevronRight size={16} /></Button>
-      {online && <Button type="button" variant="secondary" disabled={busy || !email || !password} onClick={async () => { setBusy(true); setError(''); try { await signIn(email, password, true); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Ouvrir les données locales</Button>}
+      {online && <Button type="button" variant="secondary" blocked={busy ? busyProblem : (!email || !password) && { title: 'Identifiants manquants', reason: 'Votre adresse e-mail et votre mot de passe sont nécessaires pour ouvrir les données locales.', steps: ['Complétez les deux champs de connexion avec les identifiants de la dernière connexion en ligne sur cet appareil.'] }} onClick={async () => { setBusy(true); setError(''); try { await signIn(email, password, true); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Ouvrir les données locales</Button>}
       {initialError && <><Button type="button" variant="secondary" disabled={busy} onClick={() => void sync()}>Vérifier mon accès</Button><Button type="button" variant="ghost" disabled={busy} onClick={async () => { try { await signOut(); setError(''); } catch (e) { setError((e as Error).message); } }}>Changer de compte</Button></>}
       <p className="login-help">Votre compte est créé par l’administrateur. Après une première connexion en ligne sur cet appareil, votre mot de passe permet aussi d’ouvrir vos données sans Internet, pendant 30 jours.</p>
       <Button type="button" variant="ghost" icon={BookOpen} onClick={() => window.dispatchEvent(new CustomEvent('comptoir:manual', { detail: { section: 'start' } }))}>Manuel d’utilisation</Button>

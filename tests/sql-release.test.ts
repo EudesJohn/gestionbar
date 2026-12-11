@@ -59,7 +59,7 @@ describe.sequential('complete SQL file for Supabase SQL Editor', () => {
     await fixture(through);
     const result = await db!.exec(sql);
     const controls = result.at(-1)!.rows[0] as Record<string, unknown>;
-    expect(controls.resultat).toBe('Livraison SQL 006 a 020 terminee');
+    expect(controls.resultat).toBe('Livraison SQL 006 a 021 terminee');
     for (const [key, value] of Object.entries(controls)) if (key.endsWith('_ok')) expect(value, key).toBe(true);
     await user();
     let data = await snapshot();

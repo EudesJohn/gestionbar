@@ -274,6 +274,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const current = stateRef.current;
     if (!current.profile) throw new Error('Connectez-vous pour continuer.');
     if (!allowed(current.profile, command.type)) throw new Error('Votre rôle ne permet pas cette action.');
+    if (supabase && (command.type === 'operation.edit' || command.type === 'operation.delete')) {
+      if (current.data.correctionVersion !== 1) throw new Error('Installez la mise à jour SQL « corrections dans les 5 heures ».');
+      if (!navigator.onLine || !authenticated.current) throw new Error('Reconnectez-vous avec Internet pour corriger cette opération.');
+      if ((await listQueue(who)).length) throw new Error('Synchronisez les opérations en attente avant cette correction.');
+      const requestId = uid();
+      // Never queue time-limited corrections. The server alone checks the
+      // original deadline and acknowledges this exact request atomically.
+      let response = await supabase.rpc('apply_command', { p_id: requestId, p_command: command });
+      if (response.error && (response.status === 0 || response.status >= 500)) response = await supabase.rpc('apply_command', { p_id: requestId, p_command: command });
+      if (response.error) throw new RemoteError(response.error.message, response.status, response.error.code);
+      const snapshot = await readRemote();
+      snapshot.offlineAccess = base.current?.offlineAccess;
+      await commitSnapshot(who, snapshot); await showSnapshot(snapshot, who);
+      broadcast.current?.postMessage({ owner: who });
+      return 'saved';
+    }
     if (supabase && ['day.employee','day.finalize'].includes(command.type) && current.data.dailyReceiptVersion !== 1) throw new Error('Installez la mise à jour « points directs des serveuses » du fichier SQL complet avant cette opération.');
     if (supabase && (['employee.approve','employee.reject','attendance.correct','manager.allocate'].includes(command.type) || (command.type === 'employee.create' && current.profile.role === 'manager')) && current.data.dailyControlVersion !== 1) throw new Error('Installez la mise à jour « pointage, embauches et familles de stock » dans le fichier SQL complet avant cette opération.');
     if (supabase && command.type === 'day.close' && current.data.dailyControlVersion !== 1 && (command.payload.attendance?.length || current.data.dailyControlVersion)) throw new Error('Installez la mise à jour « pointage, embauches et familles de stock » dans le fichier SQL complet avant de clôturer cette journée.');

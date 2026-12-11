@@ -1,5 +1,5 @@
 export type Role = 'admin' | 'manager' | 'pending';
-export type Page = 'dashboard' | 'daily' | 'team' | 'products' | 'stock' | 'manager' | 'debts' | 'punishments' | 'payroll' | 'reports' | 'settings';
+export type Page = 'dashboard' | 'daily' | 'team' | 'products' | 'stock' | 'manager' | 'debts' | 'punishments' | 'payroll' | 'reports' | 'settings' | 'corrections';
 export type DebtKind = 'shortage' | 'credit' | 'advance' | 'other';
 export interface Profile { id: string; name: string; role: Role }
 export interface Employee {
@@ -80,8 +80,11 @@ export interface SalaryPayment { id: string; periodId: string; amount: number; d
 export interface PayCorrection { id: string; periodId: string; previousSlipId: string; reversalAmount: number; replacementAmount: number; reason: string; createdAt: string }
 export interface PayslipSnapshot { employee: Employee; period: PayPeriod; effectiveNet: number; paid: number; remaining: number; actualPaidOn?: string; payments: SalaryPayment[]; sales: number; cash: number; momo: number; debts: Debt[]; paidHistory: { period: string; amount: number; date: string }[]; corrections: PayCorrection[]; adjustmentDetails: PayAdjustment[];organization?:{barName:string;location:string};punishments?:Punishment[]; attendance?: Attendance[] }
 export interface StockReversal { id:string;receiptId?:string;inventoryId?:string;reason:string;date:string }
-export interface Payslip { id: string; number: string; periodId: string; previousSlipId?: string; reason: string; createdAt: string; snapshot: PayslipSnapshot }
+export interface Payslip { id: string; number: string; periodId: string; previousSlipId?: string; reason: string; createdAt: string; snapshot: PayslipSnapshot; archived?: boolean }
 export interface Data {
+  correctionVersion?: number;
+  operations?: OperationRecord[];
+  payslipArchives?: Payslip[];
   securityVersion?: number;
   pendingOperations?: number;
   calculationVersion?: number;
@@ -103,6 +106,8 @@ export interface Data {
   debtRecoveries?:DebtRecovery[];
 }
 export type Command =
+  | { type: 'operation.edit'; payload: { id: string; version: number; reason: string; payload: Record<string, unknown> } }
+  | { type: 'operation.delete'; payload: { id: string; version: number; reason: string } }
   | { type: 'day.employee'; payload: DailyEmployeeInput }
   | { type: 'day.finalize'; payload: { id: string; date: string; managerId: string; other: number; note: string } }
   | { type: 'sheet.issue'; payload: { id: string; date: string; employeeId: string; merchandiseValue: number; sobebraValue?: number; otherValue?: number } }
@@ -151,3 +156,7 @@ export interface QueuedCommand {
   // Persist the exact request before sending it, including resolved server IDs.
   serverCommand?: Command;
 }
+export type BusinessCommand = Exclude<Command, { type: 'operation.edit' | 'operation.delete' }>;
+export interface OperationRevision { version: number; author: string; changedAt: string; reason: string; before: BusinessCommand; after?: BusinessCommand | null }
+export interface OperationRecord { id: string; author: string; command: BusinessCommand; createdAt: string; expiresAt?: string; version: number; deleted: boolean; revisions: OperationRevision[] }
+export interface LocalOperation extends OperationRecord { beforeData?: Data; generatedIds?: string[] }

@@ -2,6 +2,7 @@ import { applyCommand } from './domain';
 import type { Command, Data, Debt, DebtReference, Profile, QueuedCommand } from '../types';
 
 export const commandLabels: Record<Command['type'], string> = {
+  'operation.edit': 'Modification dans les 5 heures', 'operation.delete': 'Suppression dans les 5 heures',
   'day.employee': 'Point individuel et présence', 'day.finalize': 'Validation Sobebra et autres produits',
   'employee.create': 'Ajout de personnel', 'employee.depart': 'Fin de contrat', 'employee.salary': 'Salaire de base',
   'employee.approve': 'Approbation d’embauche', 'employee.reject': 'Refus d’embauche', 'attendance.correct': 'Correction de présence', 'manager.allocate': 'Répartition du solde de marchandise',

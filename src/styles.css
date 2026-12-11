@@ -8,7 +8,8 @@ body { margin: 0; min-width: 360px; }
 button, input, textarea, select { font: inherit; }
 button, a, [role='button'] { touch-action: manipulation; }
 button { cursor: pointer; user-select: none; -webkit-user-select: none; }
-button:disabled { cursor: not-allowed; opacity: .5; }
+button:disabled { cursor: progress; opacity: .65; }
+button[data-blocked] { cursor: pointer; opacity: .8; }
 button, input, select, textarea { outline-offset: 4px; }
 :focus-visible { outline: 2px solid #39795e; }
 button { color: inherit; border: 0; background: transparent; }
@@ -452,6 +453,35 @@ textarea.input { resize: vertical; min-height: 80px; }
 .form-error-wrap { display: flex; align-items: center; gap: 8px; }
 .form-error-wrap > .form-error { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .form-error-wrap > .help-tip { flex: 0 0 auto; }
+.form-error-wrap { flex-wrap: wrap; }
+.error-resolution { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 4px 0; }
+.error-resolution .button { min-height: 36px; font-size: 12px; }
+.error-corrections { width: 100%; font-size: 12px; color: #43554a; line-height: 1.75; padding-top: 5px; }
+.error-corrections ul { list-style: disc; padding-left: 20px; margin: 5px 0; }
+.correction-policy { color: #43554a; font-size: 13px; line-height: 1.8; padding: 15px; margin-bottom: 20px; border: 1px solid #dde6dc; background: #f2f6ef; border-radius: 8px; }
+.correction-history { margin-top: 12px; max-width: 320px; font-size: 12px; line-height: 1.7; }
+.correction-history summary { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.correction-history p { margin-top: 8px; }
+.recorded-values { margin: 8px 0 16px; font-size: 12px; overflow-wrap: anywhere; }
+.recorded-values dt { font-weight: 600; margin-top: 6px; }.recorded-values dd { margin-left: 0; }
+.correction-array { padding: 16px; margin: 16px 0; border: 1px solid #dde6dc; border-radius: 8px; min-width: 0; }
+.correction-array h3 { margin-bottom: 16px; }
+.correction-row + .correction-row { padding-top: 18px; margin-top: 18px; border-top: 1px solid #dde6dc; }
+.action-feedback h2 { display: flex; align-items: center; gap: 9px; }
+.action-feedback .modal-heading p { color: #56665e; font-size: 13px; }
+.action-problem + .action-problem { border-top: 1px solid var(--line); padding-top: 22px; margin-top: 22px; }
+.action-problem h3 { font-size: 15px; color: #304a3c; margin-bottom: 8px; }
+.action-problem p, .action-problem li { font-size: 14px; line-height: 1.75; color: #43554a; overflow-wrap: anywhere; }
+.action-next-step { display: block; margin-top: 14px; font-size: 13px; }
+.action-problem ol { list-style: decimal; padding-left: 22px; margin: 8px 0 16px; }
+.action-problem li + li { margin-top: 7px; }
+.action-problem .button { white-space: normal; text-align: left; min-height: 44px; }
+.locked-control { display: block; width: 100%; min-width: 0; position: relative; }
+.locked-control-trigger { position: absolute; inset: 0; width: 100%; border-radius: 6px; }
+.resolution-workspace { width: min(1200px, calc(100vw - 24px)); }
+.resolution-workspace > .modal-body { background: #f7f8fa; }
+.resolution-workspace .page-title { flex-wrap: wrap; }
+@media (max-width: 600px) { .action-feedback .modal-body { padding: 20px; }.action-problem .button { width: 100%; justify-content: space-between; }.resolution-workspace > .modal-body { padding: 18px 12px; } }
 .form-error + .button { margin-top: 15px; }
 .detail-callout { text-align: center; background: #f9f6ee; border: 1px solid #eee7d7; border-radius: 8px; padding: 24px; margin-bottom: 25px; }
 .detail-callout > span { color: #a99e81; font-size: 11px; }

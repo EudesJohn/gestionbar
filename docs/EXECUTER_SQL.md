@@ -1,14 +1,14 @@
 # Fichier SQL unique de cette livraison
 
 Le seul fichier à exécuter est [supabase/livraison_complete.sql](../supabase/livraison_complete.sql).
-Il contient toutes les modifications des migrations 006 à 020, dans un bloc transactionnel. Il reconnaît les étapes déjà installées. Il n’est pas nécessaire de copier les migrations séparément.
+Il contient toutes les modifications des migrations 006 à 021, dans un bloc transactionnel. Il reconnaît les étapes déjà installées. Il n’est pas nécessaire de copier les migrations séparément.
 
 ## Exécution
 
 1. Synchroniser les opérations en attente des appareils et fermer les anciennes sessions pendant la mise à jour.
 2. Dans le projet Supabase existant de Comptoir, ouvrir **SQL Editor → New query**, avec le rôle `postgres`.
 3. Copier **tout** `supabase/livraison_complete.sql` et l’exécuter en une seule requête. Aucune variable n’est à remplacer.
-4. Le dernier résultat doit indiquer **Livraison SQL 006 a 020 terminee**, avec tous les contrôles `_ok` à `true`.
+4. Le dernier résultat doit indiquer **Livraison SQL 006 a 021 terminee**, avec tous les contrôles `_ok` à `true`.
 5. Publier puis ouvrir l’application actualisée. Le gérant voit les soldes Sobebra et Autres produits ; le point quotidien demande la situation de toutes les serveuses.
 
 Le fichier vise la base existante du projet, dont les migrations 001 à 005 sont déjà installées. Ces prérequis sont contrôlés avant tout changement. Une base partiellement installée provoque un refus et l’annulation de toute la transaction. Ce script n’est pas une réinitialisation de base et ne crée aucun compte, mot de passe ou jeu de démonstration.
@@ -31,6 +31,8 @@ Le fichier vise la base existante du projet, dont les migrations 001 à 005 sont
 - Complément unique des quantités de produits après le point, sans modifier les encaissements ni les métadonnées de la clôture.
 - Dépôts et comptages en valeur possibles après le point ; l’argent peut ainsi être déposé une fois qu’il a été reçu.
 - Permissions, contrôle des rôles, demandes idempotentes, audit et coûts d’achat réservés à l’administrateur.
+- À partir de 021 : journal « Corrections · 5 h », modification et suppression des opérations dans les 5 heures suivant leur première confirmation par le serveur. L’échéance ne se réinitialise pas ; les rôles, versions et dépendances sont contrôlés en transaction. Les corrections nécessitent Internet et une file synchronisée.
+- Les originaux, motifs et anciennes valeurs sont conservés ; les bulletins remplacés restent consultables en archive. Les opérations antérieures à 021 ne reçoivent pas de nouveau délai. Les dossiers, tarifs, comptes et paramètres restent modifiables selon leurs droits habituels.
 
 Les rapports PDF/Excel sont réalisés par l’application. Ils couvrent le jour, la semaine du lundi au dimanche ou le mois choisi, jusqu’à aujourd’hui pour une période en cours. Les rapports financiers sont filtrables par gérant et serveuse ; les quantités quotidiennes de produits concernent l’établissement entier.
 

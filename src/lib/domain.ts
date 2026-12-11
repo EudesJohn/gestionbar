@@ -4,6 +4,7 @@ import { custodyValue, lineAmount, pricedAmount, recoverableDebt, saleAmount } f
 import { applyFeatureCommand, regularizeRepayment,recoverPayrollDebt } from './feature-domain';
 import { approvedEmployee, attendanceRequired, employedOn, recordAttendance, validateAttendance } from './attendance';
 import { applyDailyReceiptCommand, receiptDay } from './daily-receipts';
+import { applyOperationCorrection, captureOperation, checkLegacyCorrectionWindow } from './operation-corrections';
 
 export const activeSheets = (data: Data, date?: string) => data.sheets.filter(s => s.status === 'validated' && (!date || s.date === date));
 export const salesValue = (sheet: Sheet) => sheet.mode === 'amount' ? sheet.merchandiseValue || 0 : sheet.lines.reduce((sum, l) => sum + lineAmount(l), 0);
@@ -84,7 +85,7 @@ export function payrollPreview(data: Data, employee: Employee, month: string, bo
 export function allowed(profile: Profile, type: Command['type']) {
   if (profile.role === 'admin') return true;
   if (profile.role !== 'manager') return false;
-  return ['employee.create','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','day.employee','day.finalize','manager.deposit','manager.inventory','punishment.propose'].includes(type);
+  return ['operation.edit','operation.delete','employee.create','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','day.employee','day.finalize','manager.deposit','manager.inventory','punishment.propose'].includes(type);
 }
 function ensure(test: unknown, message: string): asserts test { if (!test) throw new Error(message); }
 function integer(value: number, label: string, max = 1_000_000_000) { ensure(Number.isSafeInteger(value) && value >= 0 && value <= max, `${label} : indiquez un entier positif ou nul (maximum ${max}).`); }
@@ -98,13 +99,17 @@ function checkDebtLimit(data: Data, id: string, amount: number, kind: Debt['kind
 }
 
 // Used for immediate local validation. The database independently validates every command.
-export function applyCommand(source: Data, command: Command, profile: Profile, options?: { uid: () => string; now: string }): Data {
+export function applyCommand(source: Data, command: Command, profile: Profile, options?: { uid: () => string; now: string; replay?: boolean }): Data {
   ensure(allowed(profile, command.type), 'Votre rôle ne permet pas cette action.');
+  if (command.type === 'operation.edit' || command.type === 'operation.delete') return applyOperationCorrection(source, command, profile, options, applyCommand);
   const data = structuredClone(source);
-  const uid = options?.uid || newId;
+  const generatedIds: string[] = [];
+  const generateId = options?.uid || newId;
+  const uid = () => { const id = generateId(); generatedIds.push(id); return id; };
   const now = options?.now || new Date().toISOString();
+  if (!options?.replay) checkLegacyCorrectionWindow(source, command, now);
   if (applyFeatureCommand(data,command,profile,uid,now) || applyDailyReceiptCommand(data,command,profile,uid,now)) {
-    data.audit.unshift({id:uid(),date:now,actor:profile.name,action:command.type,detail:command.type});return data;
+    data.audit.unshift({id:uid(),date:now,actor:profile.name,action:command.type,detail:command.type});captureOperation(source,data,command,profile,now,generatedIds,options?.replay);return data;
   }
   const modern = data.featureVersion === 4;
   let detail = '';
@@ -374,5 +379,6 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
     }
   }
   data.audit.unshift({ id: uid(), date: now, actor: profile.name, action: command.type, detail });
+  captureOperation(source,data,command,profile,now,generatedIds,options?.replay);
   return data;
 }

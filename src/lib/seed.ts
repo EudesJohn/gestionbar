@@ -58,6 +58,8 @@ export function createDemoData(): Data {
     { id: uid(), date: `${date}T16:20:00Z`, actor: 'Robert Adé', action: 'stock.supply', detail: 'Beaufort · réception de 4 casiers' },
   ];
   let modern=upgradeDemoData(data);
+  // Seeded history predates correction activation; enable its journal below.
+  delete modern.correctionVersion;
   modern.products.find(p=>p.name==='Voddy')!.price=1000;
   modern.products.find(p=>p.name==='Voddy')!.stock=100;
   modern.managerLedger.push({id:uid(),managerId:'demo-admin',date:shiftDate(date,-14),kind:'entrust',merchandiseDelta:10000000,sobebraDelta:5000000,otherDelta:5000000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Valeur confiée au compte administrateur de démonstration'});
@@ -80,9 +82,11 @@ export function createDemoData(): Data {
   const warning=uid();modern=applyCommand(modern,{type:'punishment.propose',payload:{id:warning,employeeId:modern.employees[1].id,date,month:date.slice(0,7),kind:'warning',amount:0,reason:'Rappel des horaires de prise de service'}},admin);
   modern.dailyReceiptVersion=1;modern.dailyReceiptStartsOn=date;modern.dailyManagerPoints=[];
   for (const e of modern.employees) if (modern.sheets.some(s=>s.employeeId===e.id&&s.date===date&&s.status==='validated')&&!modern.attendance!.some(a=>a.date===date&&a.employeeId===e.id)) modern.attendance!.push({id:uid(),employeeId:e.id,date,status:'worked',author:'demo-manager',createdAt:new Date().toISOString()});
+  modern.correctionVersion = 1; modern.operations = [];
   return modern;
 }
 export function upgradeDemoData(source:Data):Data {
+  source = { ...source, correctionVersion: 1, operations: source.operations || [] };
   source=structuredClone(source);source.dailyReceiptVersion=1;source.dailyReceiptStartsOn||=today();source.dailyManagerPoints||=[];source.attendance||=[];
   for(const sheet of source.sheets)if(sheet.date===today()&&sheet.status==='validated'&&!source.attendance.some(a=>a.date===sheet.date&&a.employeeId===sheet.employeeId))source.attendance.push({id:uid(),employeeId:sheet.employeeId,date:sheet.date,status:'worked',author:sheet.managerId||'demo-manager',createdAt:sheet.createdAt});
   if(source.featureVersion===4){const upgraded={...source,dailyProductReportVersion:1,pricingVersion:1,connectedManagerVersion:1,dailyCollectionVersion:1,dailyControlVersion:1,attendanceStartsOn:source.attendanceStartsOn||today(),attendance:source.attendance||[],employees:source.employees.map(e=>({...e,attendanceFrom:e.attendanceFrom||today()}))};for(const entry of upgraded.managerLedger){if(entry.kind==='entrust'&&!entry.lines?.length){entry.sobebraDelta??=Math.floor(entry.merchandiseDelta/2);entry.otherDelta??=entry.merchandiseDelta-entry.sobebraDelta;}if(entry.kind==='sales'&&entry.sheetId&&entry.sobebraDelta===undefined){const sheet=upgraded.sheets.find(s=>s.id===entry.sheetId);if(sheet){entry.sobebraDelta=-(sheet.lines.filter(l=>upgraded.products.find(p=>p.id===l.productId)?.family==='sobebra').reduce((n,l)=>n+(l.amount||0),0));entry.otherDelta=entry.merchandiseDelta-entry.sobebraDelta;}}}return upgraded;}

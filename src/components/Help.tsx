@@ -3,6 +3,9 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { BookOpen, Lightbulb, X } from 'lucide-react';
 import { actionHelp } from '../lib/help';
 import type { HelpContent } from '../lib/help';
+import { busyProblem, invalidFieldProblem, problemsOf } from '../lib/action-feedback';
+import type { Blockage } from '../lib/action-feedback';
+import { useActionFeedback } from './ActionFeedback';
 
 const HelpContext = createContext('start');
 export const HelpScope = HelpContext.Provider;
@@ -60,11 +63,23 @@ function textOf(children: ReactNode): string {
   }).filter(Boolean).join(' ').trim();
 }
 
-export type ActionProps = ButtonHTMLAttributes<HTMLButtonElement> & { help?: string | HelpContent | false };
-export function ActionButton({ children, help, ...props }: ActionProps) {
+export type ActionProps = ButtonHTMLAttributes<HTMLButtonElement> & { help?: string | HelpContent | false; blocked?: Blockage };
+export function ActionButton({ children, help, disabled, blocked, onClick, ...props }: ActionProps) {
   const section = useHelpSection();
+  const explain = useActionFeedback();
   const label = props['aria-label'] || props.title || textOf(children);
-  const button = <button {...props}>{children}</button>;
+  const problems = problemsOf(blocked);
+  if (disabled && !problems.length) problems.push(busyProblem);
+  const unavailable = problems.length > 0;
+  const button = <button {...props} aria-disabled={unavailable || undefined} aria-haspopup={unavailable ? 'dialog' : props['aria-haspopup']} data-blocked={unavailable || undefined} onClick={event => {
+    if (unavailable) { event.preventDefault(); event.stopPropagation(); explain(label || 'Cette action', problems, event.currentTarget); return; }
+    const form = event.currentTarget.form;
+    if (form && (props.type === 'submit' || !props.type) && !form.noValidate && !props.formNoValidate) {
+      const invalid = Array.from(form.elements).find((control): control is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement => (control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) && control.willValidate && !control.validity.valid);
+      if (invalid) { event.preventDefault(); explain(label || 'Enregistrer', [invalidFieldProblem(invalid)], event.currentTarget); return; }
+    }
+    onClick?.(event);
+  }}>{children}</button>;
   if (help === false || !label) return button;
   const content = typeof help === 'object' ? help : help ? { title: label, body: help, section } : actionHelp(label, section);
   return <span className="help-action">{button}<HelpTip content={content} /></span>;

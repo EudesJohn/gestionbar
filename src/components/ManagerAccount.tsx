@@ -1,5 +1,5 @@
 import { ActionButton } from './Help';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Banknote, ClipboardCheck, Package, Plus, Undo2, Wallet } from 'lucide-react';
 import { useStore } from '../store';
 import { managerBalance, managerFamilyBalance } from '../lib/domain';
@@ -11,6 +11,8 @@ import { QuantityInput } from './BottleStockPages';
 import { CreateAccount } from './AccountsPanel';
 import { ManagerStockSummary } from './ManagerStockSummary';
 import type { ManagerSelection } from './ManagerStockSummary';
+import { demoProblem, noManagerProblem, productLineProblem, synchronizationProblems } from '../lib/action-feedback';
+import type { ActionProblem } from '../lib/action-feedback';
 
 const amountInput = { type: 'number', min: 0, max: 1000000000, step: 1, inputMode: 'numeric' } as const;
 const labels = { entrust: 'Marchandise confiée', sales: 'Produits pris / fiche serveuse', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse', family_allocation: 'Répartition par famille' };
@@ -26,20 +28,29 @@ function custodyDetail(line: CustodyLine) {
   return `${line.quantity} unités × ${fcfa(line.price)} = ${fcfa(line.amount)}`;
 }
 
-export function ManagerAccount({ notify, managerId, managers, setManagerId, quantityView, setQuantityView, date }: ManagerSelection & { notify: (message: string) => void; date?: string }) {
-  const { data, profile, demo } = useStore();
+export function ManagerAccount({ notify, managerId, managers, setManagerId, quantityView, setQuantityView, date, initialOperation }: ManagerSelection & { notify: (message: string) => void; date?: string; initialOperation?: 'entrust' | 'allocate' }) {
+  const { data, profile, demo, online, needsAuthentication } = useStore();
   const [creating, setCreating] = useState(false);
   const [modal, setModal] = useState<'entrust' | 'deposit' | 'inventory' | 'allocate' | null>(null);
+  useEffect(() => {
+    const stock = managerFamilyBalance(data, managerId);
+    if (profile?.role === 'admin' && managerId && initialOperation && (initialOperation !== 'allocate' || stock.unallocated > 0 && stock.pendingCount === 0)) setModal(initialOperation);
+  }, [initialOperation, managerId, profile?.role]);
   const [reverse, setReverse] = useState('');
   const balance = managerBalance(data, managerId);
   const familyBalance = managerFamilyBalance(data, managerId);
   const entries = (data.managerLedger || []).filter(e => e.managerId === managerId);
   const inventories = (data.managerInventories || []).filter(i => i.managerId === managerId);
+  const pendingDate = data.sheets.filter(sheet => sheet.managerId === managerId && sheet.status === 'validated' && sheet.collectionStatus === 'pending').map(sheet => sheet.date).sort()[0];
+  const allocationProblems: ActionProblem[] = !managerId ? [noManagerProblem] : [
+    ...(familyBalance.unallocated <= 0 ? [{ title: familyBalance.unallocated === 0 ? 'Stock déjà réparti' : 'Écart de répartition', reason: familyBalance.unallocated === 0 ? 'Ce compte ne possède plus de solde non classé à répartir.' : `La répartition présente un écart de ${fcfa(familyBalance.unallocated)}.`, steps: [familyBalance.unallocated === 0 ? 'Consultez les soldes Sobebra et Autres produits. Vous pouvez reprendre votre point si les stocks sont suffisants.' : 'Vérifiez les écritures de l’historique du compte avec l’administrateur avant une régularisation.'] }] : []),
+    ...(familyBalance.pendingCount > 0 ? [{ title: 'Prises à terminer', reason: `${familyBalance.pendingCount} prise(s), pour ${fcfa(familyBalance.pending)}, attendent encore leur point.`, steps: ['Terminez ces prises avant de répartir le solde non classé.'], action: { label: 'Terminer les prises en attente', target: { modal: 'closure' as const, date: pendingDate, managerId } } }] : []),
+  ];
   return <>
     <PageTitle eyebrow="LE COMPTOIR, EN VALEUR" title="Compte du gérant" description="Stock restant Sobebra et Autres produits, argent détenu et dépôts au promoteur."
-      actions={<>{profile?.role === 'admin' && <><Button icon={Package} disabled={!managerId} onClick={() => setModal('entrust')}>Confier des casiers</Button>{data.dailyControlVersion===1&&<Button variant="secondary" disabled={!managerId || familyBalance.unallocated <= 0 || familyBalance.pendingCount > 0} onClick={() => setModal('allocate')}>Répartir le solde non classé</Button>}</>}<Button variant="secondary" icon={Banknote} disabled={!managerId} onClick={() => setModal('deposit')}>Enregistrer un dépôt</Button><Button variant="secondary" icon={ClipboardCheck} disabled={!managerId} onClick={() => setModal('inventory')}>Inventaire en valeur</Button></>} />
+      actions={<>{profile?.role === 'admin' && <><Button icon={Package} blocked={!managerId && noManagerProblem} onClick={() => setModal('entrust')}>Confier des casiers</Button>{data.dailyControlVersion===1&&<Button variant="secondary" blocked={allocationProblems} onClick={() => setModal('allocate')}>Répartir le solde non classé</Button>}</>}<Button variant="secondary" icon={Banknote} blocked={!managerId && noManagerProblem} onClick={() => setModal('deposit')}>Enregistrer un dépôt</Button><Button variant="secondary" icon={ClipboardCheck} blocked={!managerId && noManagerProblem} onClick={() => setModal('inventory')}>Inventaire en valeur</Button></>} />
     {!managerId && <Empty title="Créez d’abord le compte du gérant" text={demo ? 'La création de vrais comptes est disponible sur le site connecté à Supabase.' : 'Créez un accès personnel pour votre gérant. Vous pourrez ensuite lui confier la marchandise.'}>
-      {profile?.role === 'admin' && <Button icon={Plus} disabled={demo} onClick={() => setCreating(true)}>Créer un gérant</Button>}
+      {profile?.role === 'admin' && <Button icon={Plus} blocked={demo ? demoProblem : synchronizationProblems(online, needsAuthentication)} onClick={() => setCreating(true)}>Créer un gérant</Button>}
     </Empty>}
     {managerId && <ManagerStockSummary date={date} managerId={managerId} managers={managers} setManagerId={setManagerId} quantityView={quantityView} setQuantityView={setQuantityView} />}
     <div className="stats-grid three">
@@ -73,6 +84,10 @@ function AllocateFamily({ managerId, close, notify }: { managerId: string; close
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const otherShare = balance.unallocated - sobebraShare;
+  const allocationBlockers: ActionProblem[] = [
+    ...(balance.pendingCount ? [{ title: 'Prises en attente', reason: `${balance.pendingCount} prise(s) doivent être terminées avant la répartition.`, steps: ['Fermez cette saisie et terminez le point des prises en attente.'] }] : []),
+    ...(!Number.isSafeInteger(sobebraShare) || sobebraShare < 0 || sobebraShare > balance.unallocated ? [{ title: 'Répartition incohérente', reason: `La part Sobebra doit être comprise entre 0 et ${fcfa(balance.unallocated)}.`, steps: ['Corrigez la part attribuée à Sobebra. Le reste sera attribué automatiquement aux autres produits.'] }] : []),
+  ];
   return <Modal title="Répartir le solde non classé" description="Classez uniquement la marchandise encore non attribuée dans le grand livre du gérant." onClose={() => !busy && close()}>
     <form onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError('');
@@ -90,7 +105,7 @@ function AllocateFamily({ managerId, close, notify }: { managerId: string; close
         <Field label="Motif de la répartition"><Input value={note} onChange={event => setNote(event.target.value)} minLength={5} maxLength={500} required placeholder="Ex. répartition du solde initial selon inventaire" /></Field>
         <ErrorMessage error={error} />
       </div>
-      <FormFooter busy={busy || synchronizing} onClose={close} label="Enregistrer la répartition" />
+      <FormFooter busy={busy || synchronizing} blocked={allocationBlockers} onClose={close} label="Enregistrer la répartition" />
     </form>
   </Modal>;
 }
@@ -101,6 +116,12 @@ function ManagerOperation({ type, managerId, close, notify }: { type: 'entrust' 
   const [value, setValue] = useState(0); const [method, setMethod] = useState<'cash' | 'momo'>('cash'); const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const balance = managerBalance(data, managerId);
+  const addProductProblem = productLineProblem(data, lines.map(line => line.productId));
+  const pendingPointDate = data.sheets.filter(sheet => sheet.managerId === managerId && sheet.date <= today() && sheet.status === 'validated' && sheet.entrySource === 'daily_receipt' && !data.dailyManagerPoints?.some(point => point.managerId === managerId && point.date === sheet.date)).map(sheet => sheet.date).sort()[0];
+  const operationBlockers: ActionProblem[] = type === 'deposit' ? [
+    ...(pendingPointDate ? [{ title: 'Point à valider avant le dépôt', reason: `Le point du ${dateLabel(pendingPointDate)} attend encore sa répartition par famille.`, steps: ['Validez le point de cette journée avant de remettre les fonds au promoteur.'], action: { label: 'Terminer le point de la journée', target: { modal: 'closure' as const, date: pendingPointDate, managerId } } }] : []),
+    ...(value > balance[method] ? [{ title: 'Fonds insuffisants', reason: `Le solde ${method === 'cash' ? 'Cash' : 'Momo'} est de ${fcfa(balance[method])}, pour un dépôt de ${fcfa(value)}.`, steps: ['Vérifiez le mode du dépôt et saisissez uniquement le montant réellement disponible et remis.'] }] : []),
+  ] : type === 'entrust' && !lines.length ? [{ title: 'Aucun produit à confier', reason: 'La remise ne contient encore aucun produit.', steps: ['Utilisez « Ajouter un produit à confier », puis indiquez les quantités réellement remises.'] }] : [];
   const total = lines.reduce((sum, line) => { const p = data.products.find(p => p.id === line.productId); return sum + (p?(data.featureVersion===4?custodyValue(p,line.quantity):line.quantity*p.price*(p.stockUnit === 'case' ? 1 : p.pack)):0); }, 0);
   return <Modal title={type === 'entrust' ? 'Confier des casiers au gérant' : type === 'deposit' ? 'Dépôt au promoteur' : 'Inventaire du comptoir en valeur'} description={type === 'entrust' ? data.featureVersion === 4 ? 'Responsabilité calculée au prix de vente. Les quantités restent dans le stock physique du bar jusqu’à leur vente ou au prochain comptage.' : 'Valeur calculée au prix de vente. La marchandise sort du stock central une seule fois.' : type === 'deposit' ? 'Argent déjà encaissé, effectivement remis ou transféré au promoteur.' : 'Saisissez la valeur de vente de la marchandise réellement restante.'} onClose={() => !busy && close()} wide={type === 'entrust'}>
     <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try {
@@ -114,7 +135,7 @@ function ManagerOperation({ type, managerId, close, notify }: { type: 'entrust' 
             <Field label={`Produit ${i + 1}`}><Select value={line.productId} required onChange={e => setLines(rows => rows.map((r, n) => n === i ? { ...r, productId: e.target.value } : r))}>{data.products.filter(p => p.id === line.productId || !lines.some(l => l.productId === p.id)).map(p => <option value={p.id} key={p.id}>{p.name} · {data.featureVersion===4?quantityLabel(p):`${fcfa(p.price * (p.stockUnit === 'case' ? 1 : p.pack))} / casier`}</option>)}</Select></Field>
             {data.featureVersion===4?<QuantityInput product={data.products.find(p=>p.id===line.productId)!} value={line.quantity} label={`Remise ${i+1}`} onChange={quantity=>setLines(rows=>rows.map((r,n)=>n===i?{...r,quantity}:r))}/>:<Field label={`Nombre de casiers ${i + 1}`}><Input {...amountInput} min={1} max={100000} value={line.quantity} onChange={e => setLines(rows => rows.map((r, n) => n === i ? { ...r, quantity: Number(e.target.value) } : r))} required /></Field>}
           </div>)}
-          <Button type="button" variant="secondary" icon={Plus} disabled={lines.length >= data.products.length} onClick={() => { const p = data.products.find(p => p.stock > 0 && !lines.some(l => l.productId === p.id)); if (p) setLines(rows => [...rows, { productId: p.id, quantity: 1 }]); }}>Ajouter un produit à confier</Button>
+          <Button type="button" variant="secondary" icon={Plus} blocked={addProductProblem} onClick={() => { const p = data.products.find(p => p.stock > 0 && !lines.some(l => l.productId === p.id)); if (p) setLines(rows => [...rows, { productId: p.id, quantity: 1 }]); }}>Ajouter un produit à confier</Button>
           {!!lines.length && <Button type="button" variant="ghost" onClick={() => setLines(rows => rows.slice(0, -1))}>Retirer la dernière ligne</Button>}
           <div className="calculation-result"><span>Valeur ajoutée au compte du gérant</span><strong>{fcfa(total)}</strong></div>
         </> : <>
@@ -125,7 +146,7 @@ function ManagerOperation({ type, managerId, close, notify }: { type: 'entrust' 
         </>}
         <Field label={type === 'deposit' ? 'Référence / destinataire du dépôt' : 'Référence / observation'}><Input value={note} onChange={e => setNote(e.target.value)} minLength={3} required placeholder="Une référence claire pour conserver la preuve" /></Field>
         <ErrorMessage error={error} />
-      </div><FormFooter busy={busy} onClose={close} label={type === 'inventory' ? 'Enregistrer le comptage' : 'Valider l’opération'} />
+      </div><FormFooter busy={busy} blocked={operationBlockers} onClose={close} label={type === 'inventory' ? 'Enregistrer le comptage' : 'Valider l’opération'} />
     </form>
   </Modal>;
 }

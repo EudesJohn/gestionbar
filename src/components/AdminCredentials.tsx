@@ -4,9 +4,10 @@ import { useStore } from '../store';
 import { supabase } from '../lib/supabase';
 import { listQueue } from '../lib/private-storage';
 import { Badge, Button, ErrorMessage, Field, Input, SectionTitle } from './ui';
+import { busyProblem, demoProblem, synchronizationProblems } from '../lib/action-feedback';
 
 export function AdminCredentials({ notify }: { notify: (message: string) => void }) {
-  const { profile, demo, online, pending, signOut, sync } = useStore();
+  const { profile, demo, online, pending, signOut, sync, needsAuthentication } = useStore();
   const [name, setName] = useState(profile?.name || '');
   const [currentEmail, setCurrentEmail] = useState(''); const [email, setEmail] = useState('');
   const emailEdited = useRef(false);
@@ -27,6 +28,8 @@ export function AdminCredentials({ notify }: { notify: (message: string) => void
     return () => { active = false; };
   }, [profile?.id, profile?.role]);
   if (profile?.role !== 'admin') return null;
+  const accountProblems = busy ? [busyProblem] : demo ? [demoProblem] : synchronizationProblems(online, needsAuthentication);
+  const lockedReason = demo ? demoProblem : busyProblem;
 
   const update = async (action: 'name' | 'email' | 'password') => {
     setBusy(action); setError(''); setMessage('');
@@ -62,28 +65,28 @@ export function AdminCredentials({ notify }: { notify: (message: string) => void
     <form className="panel settings-form secondary-section" onSubmit={e => { e.preventDefault(); void update('name'); }}>
       <SectionTitle title="Nom de l’administrateur" description="Le nom affiché dans votre espace et la liste des comptes." action={<UserRound size={19} />} />
       <div className="settings-fields">
-        <Field label="Nom affiché"><Input type="text" value={name} onChange={e => setName(e.target.value)} minLength={2} maxLength={150} autoComplete="name" required disabled={!!busy || demo} /></Field>
+        <Field label="Nom affiché"><Input type="text" value={name} onChange={e => setName(e.target.value)} minLength={2} maxLength={150} autoComplete="name" required disabled={!!busy || demo} blocked={lockedReason} /></Field>
       </div>
-      <div className="form-footer"><Button type="submit" disabled={!!busy || demo || !online || name.trim().replace(/\s+/gu, ' ') === profile.name || Array.from(name.trim()).length < 2}>{busy === 'name' ? 'Enregistrement…' : 'Enregistrer mon nom'}</Button></div>
+      <div className="form-footer"><Button type="submit" blocked={[...accountProblems, name.trim().replace(/\s+/gu, ' ') === profile.name && { title: 'Nom inchangé', reason: 'Le nom saisi est déjà celui de votre compte.', steps: ['Saisissez le nouveau nom souhaité avant de l’enregistrer.'] }, Array.from(name.trim()).length < 2 && { title: 'Nom trop court', reason: 'Le nom doit contenir au moins deux caractères.', steps: ['Complétez le champ « Nom affiché ».'] }]}>{busy === 'name' ? 'Enregistrement…' : 'Enregistrer mon nom'}</Button></div>
     </form>
     <div className="settings-grid secondary-section">
       <form className="panel settings-form" onSubmit={e => { e.preventDefault(); void update('email'); }}>
         <SectionTitle title="Adresse e-mail de connexion" description={currentEmail ? `Adresse actuelle : ${currentEmail}` : 'Votre identifiant de connexion.'} action={<Mail size={19} />} />
         <div className="settings-fields">
-          <Field label="Nouvelle adresse e-mail"><Input type="email" value={email} onChange={e => { emailEdited.current = true; setEmail(e.target.value); }} maxLength={254} autoComplete="email" required disabled={!!busy || demo} /></Field>
-          <Field label="Mot de passe actuel pour l’e-mail"><Input type="password" value={emailPassword} onChange={e => setEmailPassword(e.target.value)} autoComplete="current-password" required disabled={!!busy || demo} /></Field>
+          <Field label="Nouvelle adresse e-mail"><Input type="email" value={email} onChange={e => { emailEdited.current = true; setEmail(e.target.value); }} maxLength={254} autoComplete="email" required disabled={!!busy || demo} blocked={lockedReason} /></Field>
+          <Field label="Mot de passe actuel pour l’e-mail"><Input type="password" value={emailPassword} onChange={e => setEmailPassword(e.target.value)} autoComplete="current-password" required disabled={!!busy || demo} blocked={lockedReason} /></Field>
           <p className="form-note">La nouvelle adresse sera active après validation des liens de confirmation envoyés par Supabase.</p>
-        </div><div className="form-footer"><Button type="submit" disabled={!!busy || demo || !online || !email || email.trim().toLowerCase() === currentEmail.toLowerCase()}>{busy === 'email' ? 'Enregistrement…' : 'Modifier mon e-mail'}</Button></div>
+        </div><div className="form-footer"><Button type="submit" blocked={[...accountProblems, (!email || email.trim().toLowerCase() === currentEmail.toLowerCase()) && { title: 'Nouvelle adresse à renseigner', reason: !email ? 'La nouvelle adresse e-mail est vide.' : 'Cette adresse est déjà celle de votre compte.', steps: ['Indiquez la nouvelle adresse souhaitée et votre mot de passe actuel.'] }]}>{busy === 'email' ? 'Enregistrement…' : 'Modifier mon e-mail'}</Button></div>
       </form>
       <form className="panel settings-form" onSubmit={e => { e.preventDefault(); void update('password'); }}>
         <SectionTitle title="Mot de passe" description="Un mot de passe personnel que vous seul connaissez." action={<KeyRound size={19} />} />
         <div className="settings-fields">
-          <Field label="Mot de passe actuel"><Input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} autoComplete="current-password" required disabled={!!busy || demo} /></Field>
-          <Field label="Nouveau mot de passe" hint="Au moins 15 caractères. Une phrase longue est plus facile à retenir."><Input type="password" value={password} onChange={e => setPassword(e.target.value)} minLength={15} maxLength={72} autoComplete="new-password" required disabled={!!busy || demo} /></Field>
-          <Field label="Confirmer le nouveau mot de passe"><Input type="password" value={confirmation} onChange={e => setConfirmation(e.target.value)} minLength={15} maxLength={72} autoComplete="new-password" required disabled={!!busy || demo} /></Field>
+          <Field label="Mot de passe actuel"><Input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} autoComplete="current-password" required disabled={!!busy || demo} blocked={lockedReason} /></Field>
+          <Field label="Nouveau mot de passe" hint="Au moins 15 caractères. Une phrase longue est plus facile à retenir."><Input type="password" value={password} onChange={e => setPassword(e.target.value)} minLength={15} maxLength={72} autoComplete="new-password" required disabled={!!busy || demo} blocked={lockedReason} /></Field>
+          <Field label="Confirmer le nouveau mot de passe"><Input type="password" value={confirmation} onChange={e => setConfirmation(e.target.value)} minLength={15} maxLength={72} autoComplete="new-password" required disabled={!!busy || demo} blocked={lockedReason} /></Field>
           <p className="form-note">Synchronisez les fiches en attente sur vos appareils avant ce changement. Les sessions existantes seront fermées ; vous devrez vous reconnecter.</p>
           {!!pending.length && <p className="form-note">{pending.length} fiche(s) attendent encore une synchronisation sur cet appareil.</p>}
-        </div><div className="form-footer"><Button type="submit" disabled={!!busy || demo || !online || pending.length > 0}>{busy === 'password' ? 'Enregistrement…' : 'Modifier mon mot de passe'}</Button></div>
+        </div><div className="form-footer"><Button type="submit" blocked={[...accountProblems, pending.length > 0 && { title: 'Opérations à synchroniser', reason: `${pending.length} opération(s) attendent encore une confirmation.`, steps: ['Synchronisez ces opérations avant de modifier votre mot de passe.'], action: { label: 'Vérifier les opérations en attente', target: { modal: 'queue' } } }]}>{busy === 'password' ? 'Enregistrement…' : 'Modifier mon mot de passe'}</Button></div>
       </form>
     </div>
   </>;

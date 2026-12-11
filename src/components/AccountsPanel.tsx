@@ -4,9 +4,10 @@ import { useStore } from '../store';
 import { supabase } from '../lib/supabase';
 import type { Profile, Role } from '../types';
 import { Avatar, Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, SectionTitle, Select } from './ui';
+import { busyProblem, demoProblem, synchronizationProblems } from '../lib/action-feedback';
 
 export function AccountsPanel({ notify }: { notify: (message: string) => void }) {
-  const { profiles, profile, execute, demo, sync } = useStore();
+  const { profiles, profile, execute, demo, sync, online, needsAuthentication } = useStore();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -26,13 +27,13 @@ export function AccountsPanel({ notify }: { notify: (message: string) => void })
   return <>
     <section className="panel">
       <SectionTitle title="Comptes de l’établissement" description="Créez les identifiants de votre équipe et attribuez les droits de chaque personne."
-        action={<Button icon={Plus} disabled={demo} onClick={() => setCreating(true)}>Créer un compte</Button>} />
+        action={<Button icon={Plus} blocked={demo ? demoProblem : synchronizationProblems(online, needsAuthentication)} onClick={() => setCreating(true)}>Créer un compte</Button>} />
       {demo ? <div className="panel-note"><Badge tone="orange">Démonstration locale</Badge><p>La création de vrais comptes est disponible sur le site connecté à Supabase.</p></div> : <>
         <div className="table-scroll secondary-section"><table><thead><tr><th>Utilisateur</th><th>Accès</th><th>Rôle</th></tr></thead><tbody>
           {profiles.map(p => <tr key={p.id}>
             <td><div className="person-cell"><Avatar name={p.name} size="sm" /><strong>{p.name}{p.id === profile.id ? ' (vous)' : ''}</strong></div></td>
             <td><Badge tone={p.role === 'pending' ? 'orange' : 'green'} dot>{p.role === 'pending' ? 'Sans accès' : 'Actif'}</Badge></td>
-            <td><Select aria-label={`Rôle de ${p.name}`} value={p.role} disabled={p.id === profile.id || busy} onChange={e => { setError(''); setRoleChange({ profile: p, role: e.target.value as Role }); }}>
+            <td><Select aria-label={`Rôle de ${p.name}`} value={p.role} disabled={p.id === profile.id || busy} blocked={busy ? busyProblem : { title: 'Votre propre rôle est protégé', reason: 'Vous ne pouvez pas modifier vos propres droits depuis ce compte.', steps: ['Demandez à un autre administrateur de vérifier votre rôle.'] }} onChange={e => { setError(''); setRoleChange({ profile: p, role: e.target.value as Role }); }}>
                <option value="pending">Sans accès / suspendu</option><option value="manager">Gérant</option><option value="admin">Administrateur</option>
             </Select></td>
           </tr>)}
@@ -93,7 +94,7 @@ export function CreateAccount({ close, notify, managerOnly = false, onCreated }:
       <Field label="Adresse e-mail de connexion"><Input type="email" value={email} onChange={e => setEmail(e.target.value)} maxLength={254} required autoComplete="off" placeholder="gerant@votrebar.com" /></Field>
       <Field label="Mot de passe" hint="Au moins 15 caractères, maximum 72 octets. Communiquez les identifiants directement à cette personne."><Input type={visible ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} minLength={15} maxLength={72} required autoComplete="new-password" /></Field>
       <Button type="button" variant="ghost" icon={visible ? EyeOff : Eye} onClick={() => setVisible(v => !v)}>{visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}</Button>
-      <Field label="Rôle"><Select value={accountRole} disabled={managerOnly} onChange={e => setRole(e.target.value as Role)}><option value="manager">Gérant — gestion quotidienne</option><option value="admin">Administrateur — accès complet</option></Select></Field>
+      <Field label="Rôle"><Select value={accountRole} disabled={managerOnly} blocked={{ title: 'Création d’un gérant', reason: 'Cette fenêtre crée un compte avec le rôle Gérant.', steps: ['Pour créer un administrateur, ouvrez « Créer un compte » dans « Comptes & rôles ».'], action: { label: 'Ouvrir les comptes et rôles', target: { page: 'settings', settingsTab: 'accounts' } } }} onChange={e => setRole(e.target.value as Role)}><option value="manager">Gérant — gestion quotidienne</option><option value="admin">Administrateur — accès complet</option></Select></Field>
       {accountRole === 'admin' && <div className="info-box"><ShieldCheck size={18} /><p>Ce compte pourra créer d’autres utilisateurs et gérer les salaires.</p></div>}
       <ErrorMessage error={error} />
     </div><FormFooter busy={busy} onClose={close} label={managerOnly ? 'Créer le gérant' : 'Créer le compte'} /></form>
