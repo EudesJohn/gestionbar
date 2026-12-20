@@ -1,5 +1,5 @@
 import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
-import type { ReactElement, ReactNode, InputHTMLAttributes, SelectHTMLAttributes } from 'react';
+import type { ReactElement, ReactNode, InputHTMLAttributes, SelectHTMLAttributes, WheelEvent, KeyboardEvent } from 'react';
 import { X, ArrowUpRight, LoaderCircle, Search, Inbox, ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { initials } from '../lib/format';
@@ -40,9 +40,21 @@ function LockedControl({ children, label, blocked }: { children: ReactNode; labe
 }
 export function Input({ blocked, ...props }: InputHTMLAttributes<HTMLInputElement> & ControlFeedback) {
   const section = useHelpSection();
+  // Numeric values are entered deliberately; scrolling must never step them.
+  const manualProps = props.type === 'number' ? {
+    ...props,
+    onWheel: (event: WheelEvent<HTMLInputElement>) => {
+      if (event.currentTarget === document.activeElement) event.currentTarget.blur();
+      props.onWheel?.(event);
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') event.preventDefault();
+      props.onKeyDown?.(event);
+    },
+  } : props;
   const control = props.type === 'number' && typeof props.value === 'number' && !props.readOnly
-    ? <NumberInput className="input" {...props} value={props.value} />
-    : <input className="input" {...props} />;
+    ? <NumberInput className="input" {...manualProps} value={props.value} />
+    : <input className="input" {...manualProps} />;
   const input = props.disabled ? <LockedControl label={props['data-field-label'] || props['aria-label'] || 'ce champ'} blocked={blocked}>{control}</LockedControl> : control;
   return !props['aria-labelledby'] && props['aria-label'] ? <span className="input-control">{input}<HelpTip content={fieldHelp(props['aria-label'], section)} /></span> : input;
 }

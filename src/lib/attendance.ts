@@ -4,6 +4,8 @@ import { shiftDate, today } from './format';
 export const attendanceLabels: Record<AttendanceStatus, string> = { worked: 'A travaillé', rest: 'Repos', absent: 'N’a pas travaillé' };
 export const approvedEmployee = (e: Employee) => !e.approvalStatus || e.approvalStatus === 'approved';
 export const employedOn = (e: Employee, date: string) => approvedEmployee(e) && e.hiredOn <= date && (!e.departedOn || e.departedOn >= date);
+export const weekdayOf = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
+export const isRestDay = (employee: Pick<Employee, 'restDay'>, date: string) => employee.restDay === weekdayOf(date);
 export const attendanceRequired = (data: Data, date: string) => data.dailyControlVersion === 1 && date >= (data.attendanceStartsOn || today());
 export const attendanceRoster = (data: Data, date: string) => data.employees.filter(e => employedOn(e, date) && (!e.attendanceFrom || e.attendanceFrom <= date));
 export function weekStart(date: string) { return shiftDate(date, -((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7)); }
@@ -28,7 +30,11 @@ export function validateAttendance(data: Data, employeeId: string, date: string,
   const employee = data.employees.find(e => e.id === employeeId);
   if (!employee || !employedOn(employee, date)) throw new Error('Cette serveuse n’est pas en service à cette date.');
   if (!['worked', 'rest', 'absent'].includes(status)) throw new Error('Choisissez une situation pour chaque serveuse.');
-  if (status === 'rest' && employee.restDay !== new Date(`${date}T12:00:00Z`).getUTCDay()) throw new Error('Le repos doit correspondre au jour de repos habituel de cette serveuse.');
+  if (status === 'rest' && employee.restDay !== weekdayOf(date)) throw new Error('Le repos doit correspondre au jour de repos habituel de cette serveuse.');
+  if (isRestDay(employee, date)) {
+    const validated = data.sheets.some(s => s.employeeId === employeeId && s.date === date && s.status === 'validated');
+    if (status === 'absent' || (status === 'worked' && !validated)) throw new Error(`Jour de repos bloquant : ${employee.name} doit être en repos ce jour-là.`);
+  }
   if (status !== 'worked' && data.sheets.some(s => s.employeeId === employeeId && s.date === date && s.status === 'validated')) throw new Error(`${employee.name} a des prises enregistrées : choisissez « A travaillé ».`);
   if (status === 'rest' && data.attendance?.some(a => a.id !== replacingId && a.employeeId === employeeId && a.status === 'rest' && weekStart(a.date) === weekStart(date))) throw new Error(`${employee.name} a déjà un jour de repos dans cette semaine (lundi à dimanche).`);
   if (data.payPeriods?.some(p => p.employeeId === employeeId && p.status === 'closed' && p.startsOn <= date && p.endsOn >= date)) throw new Error('Période de paie déjà clôturée : une correction de paie est nécessaire.');

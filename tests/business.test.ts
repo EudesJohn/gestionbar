@@ -7,8 +7,26 @@ import { projectPending } from '../src/lib/offline';
 import { today,uid } from '../src/lib/format';
 import type { Data,Profile,QueuedCommand } from '../src/types';
 const admin:Profile={id:'admin',name:'Admin',role:'admin'};const manager:Profile={id:'manager',name:'Gérant',role:'manager'};
-function fixture():Data{const d=emptyData();d.featureVersion=4;d.settings.paymentDelayDays=5;d.employees.push({id:'e',name:'Grâce Adjovi',phone:'',sponsor:'',hiredOn:'2026-01-01',salary:30000,status:'active',restDay:0,color:'#ddd'});d.products.push({id:'p',name:'Beaufort',family:'sobebra',category:'Locale',pack:24,stock:240,cost:600,price:800,casePrice:18000,threshold:24,stockUnit:'bottle'});d.inventoryBaselines=[{productId:'p',quantity:240,at:'2026-01-01T00:00:00.000Z'}];return d;}
+function fixture():Data{const d=emptyData();d.featureVersion=4;d.settings.paymentDelayDays=5;d.employees.push({id:'e',name:'Grâce Adjovi',phone:'',sponsor:'',hiredOn:'2026-01-01',salary:30000,status:'active',restDay:(new Date(`${today()}T12:00:00Z`).getUTCDay()+1)%7,color:'#ddd'});d.products.push({id:'p',name:'Beaufort',family:'sobebra',category:'Locale',pack:24,stock:240,cost:600,price:800,casePrice:18000,threshold:24,stockUnit:'bottle'});d.inventoryBaselines=[{productId:'p',quantity:240,at:'2026-01-01T00:00:00.000Z'}];return d;}
 describe('offline previews for bottles, punishments and delayed payroll',()=>{
+  it('deducts the reserve once, blocks a repeated allocation and restores a returned transfer offline',()=>{
+    const source=fixture();source.reserveVersion=1;source.products[0].reserveStock=216;
+    const input={id:uid(),managerId:manager.id,date:today(),note:'Neuf casiers confiés',lines:[{productId:'p',quantity:216}]};
+    let data=applyCommand(source,{type:'manager.entrust',payload:input},admin);
+    expect(data.products[0]).toMatchObject({stock:240,reserveStock:0});
+    expect(()=>applyCommand(data,{type:'manager.entrust',payload:{...input,id:uid()}},admin)).toThrow('Réserve insuffisante');
+    data=applyCommand(data,{type:'manager.reverse',payload:{id:input.id,reason:'Retour de toute la remise'}},admin);
+    expect(data.products[0]).toMatchObject({stock:240,reserveStock:216});
+    data=applyCommand(data,{type:'stock.supply',payload:{productId:'p',quantity:24,date:today(),note:'Fournisseur',supplier:'Fournisseur'}},admin);
+    expect(data.products[0]).toMatchObject({stock:264,reserveStock:240});
+  });
+  it('requires counting an unknown legacy reserve before allocating quantities',()=>{
+    const source=fixture();source.reserveVersion=1;source.products[0].reserveStock=null;
+    const command={type:'manager.entrust' as const,payload:{id:uid(),managerId:manager.id,date:today(),note:'Remise après comptage',lines:[{productId:'p',quantity:24}]}};
+    expect(()=>applyCommand(source,command,admin)).toThrow('Comptez d’abord');
+    const counted=applyCommand(source,{type:'stock.reserve',payload:{productId:'p',date:today(),actual:24,note:'Réserve réelle'}},admin);
+    expect(applyCommand(counted,command,admin).products[0]).toMatchObject({stock:240,reserveStock:0});
+  });
   it('records repeat product takes and reconciles one combined daily total per server',()=>{
     let d=fixture();d.managerLedger.push({id:uid(),managerId:admin.id,date:today(),kind:'entrust',merchandiseDelta:10000,cashDelta:0,momoDelta:0,employeeDebt:0,note:'Marchandise du comptoir'});
     d=applyCommand(d,{type:'sheet.issue',payload:{id:'take-one',date:today(),employeeId:'e',merchandiseValue:1000}},admin);

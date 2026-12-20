@@ -1,5 +1,41 @@
 import { expect, test } from '@playwright/test';
 
+test('nine delivered cases leave the reserve when entrusted and keep the whole-bar total unchanged', async ({ page }) => {
+  await page.goto('/');
+  const navigation=page.getByRole('navigation');
+  await navigation.getByRole('button',{name:'Catalogue produits',exact:true}).click();
+  await page.getByRole('button',{name:'Ajouter un produit',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('Nom du produit',{exact:true}).fill('Castel réserve');
+  await dialog.getByLabel('Prix d’achat unitaire (FCFA)',{exact:true}).fill('300');
+  await dialog.getByLabel('Prix de vente unitaire (FCFA)',{exact:true}).fill('500');
+  await dialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
+  await expect(dialog).not.toBeVisible();
+  await navigation.getByRole('button',{name:'Stock & inventaire',exact:true}).click();
+  await page.getByRole('button',{name:'Approvisionner',exact:true}).click();
+  await dialog.getByLabel('Produit',{exact:true}).selectOption({label:'Castel réserve'});
+  await dialog.getByLabel('Quantité — casiers',{exact:true}).fill('9');
+  await dialog.getByLabel('Fournisseur',{exact:true}).fill('Fournisseur Castel');
+  await dialog.getByRole('button',{name:'Valider le stock',exact:true}).click();
+  await expect(dialog).not.toBeVisible();
+  await navigation.getByRole('button',{name:'Compte du gérant',exact:true}).click();
+  await page.getByRole('button',{name:'Confier des casiers',exact:true}).click();
+  await dialog.getByRole('button',{name:'Ajouter un produit à confier',exact:true}).click();
+  const product=dialog.getByLabel('Produit 1',{exact:true});
+  const productId=await product.locator('option').filter({hasText:'Castel réserve'}).getAttribute('value');
+  await product.selectOption(productId!);
+  await dialog.getByLabel('Remise 1 — bouteilles',{exact:true}).fill('0');
+  await dialog.getByLabel('Remise 1 — casiers',{exact:true}).fill('9');
+  await dialog.getByLabel('Référence / observation',{exact:true}).fill('Remise complète des neuf casiers');
+  await dialog.getByRole('button',{name:'Valider l’opération',exact:true}).click();
+  await expect(dialog).not.toBeVisible();
+  await navigation.getByRole('button',{name:'Stock & inventaire',exact:true}).click();
+  const row=page.getByRole('row').filter({hasText:'Castel réserve'});
+  await expect(row.locator('td').nth(1)).toContainText('0 casiers 0 bouteilles');
+  await expect(row.locator('td').nth(2)).toHaveText('9 casiers 0 bouteilles');
+  await expect(row.locator('td').nth(3)).toHaveText('9 casiers 0 bouteilles');
+});
+
 test('stock values lead the dashboard and follow the selected manager into the account', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Bonjour, Eudes' })).toBeVisible();

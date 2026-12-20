@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AlertCircle, Send, ShieldCheck } from 'lucide-react';
 import { useStore } from '../store';
 import { activeSheets, prepareDailyProductTotals, receivedValue, summary } from '../lib/domain';
-import { attendanceLabels, attendanceRequired, attendanceRoster, weekStart } from '../lib/attendance';
+import { attendanceLabels, attendanceRequired, attendanceRoster, isRestDay, weekStart } from '../lib/attendance';
 import { dateLabel, fcfa } from '../lib/format';
 import { recap } from '../lib/exports';
 import type { AttendanceStatus, Sheet, SheetCollection } from '../types';
@@ -31,9 +31,15 @@ export function DailyPointForm({ date, close, notify }: { date: string; close: (
     const totals = summary(source);
     return [key, { employeeId: rows[0].employeeId, managerId: rows[0].managerId, cash: totals.cash, momo: totals.momo, expense: totals.expense, expenseNote: source.map(s => s.expenseNote).filter(Boolean).join(' ; '), clientCredits: source.flatMap(s => s.clientCredits || []).length ? source.flatMap(s => s.clientCredits || []) : [] }];
   })));
-  const [attendance, setAttendance] = useState<Record<string, AttendanceChoice>>(() => Object.fromEntries(
-    (data.attendance || []).filter(row => row.date === date).map(row => [row.employeeId, row.status]),
-  ));
+  const [attendance, setAttendance] = useState<Record<string, AttendanceChoice>>(() => {
+    const saved = (data.attendance || []).filter(row => row.date === date).map(row => [row.employeeId, row.status] as const);
+    const defaults = roster.flatMap(employee => {
+      if (saved.some(([id]) => id === employee.id) || !isRestDay(employee, date)) return [];
+      const hasTake = sheets.some(sheet => sheet.employeeId === employee.id);
+      return [[employee.id, hasTake ? 'worked' : 'rest'] as const];
+    });
+    return Object.fromEntries([...saved, ...defaults]);
+  });
   const [note, setNote] = useState('');
   const [includeProducts, setIncludeProducts] = useState(false);
   const [counts, setCounts] = useState(() => data.products.map(p => ({ productId: p.id, sold: sheets.flatMap(s => s.lines).filter(l => l.productId === p.id).reduce((n, l) => n + l.sold, 0), casesSold: sheets.flatMap(s => s.lines).filter(l => l.productId === p.id).reduce((n, l) => n + (l.casesSold || 0), 0) })));
@@ -72,12 +78,15 @@ export function DailyPointForm({ date, close, notify }: { date: string; close: (
       <div className="modal-body">
         {controlled && <section className="panel secondary-section" aria-labelledby="attendance-heading">
           <div className="form-section-heading"><h3 id="attendance-heading">Présence de l’équipe</h3><span>{roster.length} personne(s) à renseigner</span></div>
-          <p className="form-note">Choisissez une situation pour chaque employée. Une journée de repos est limitée à une fois par semaine (lundi–dimanche).</p>
+          <p className="form-note">Choisissez une situation pour chaque employée. Le jour de repos habituel est bloquant : repos obligatoire, aucune absence ni fiche ce jour-là. Une journée de repos est limitée à une fois par semaine (lundi–dimanche).</p>
           <div className="employee-grid">
             {roster.map(employee => {
               const hasTake = sheets.some(sheet => sheet.employeeId === employee.id);
               const saved = (data.attendance || []).some(row => row.employeeId === employee.id && row.date === date);
+              const restDay = isRestDay(employee, date);
               const repeatRest = attendance[employee.id] === 'rest' && (data.attendance || []).some(row => row.employeeId === employee.id && row.date !== date && row.status === 'rest' && weekStart(row.date) === weekStart(date));
+              const allowed: AttendanceStatus[] = restDay ? (hasTake ? ['worked'] : ['rest']) : ['worked', 'absent'];
+              const options = (Object.entries(attendanceLabels) as [AttendanceStatus, string][]).filter(([status]) => saved ? status === attendance[employee.id] : allowed.includes(status));
               return <article className="employee-card" key={employee.id}>
                 <div className="employee-card-top"><strong>{employee.name}</strong>{saved && <span className="badge badge-green">Enregistré</span>}</div>
                 <Field label={`Situation de ${employee.name}`}>
@@ -86,9 +95,12 @@ export function DailyPointForm({ date, close, notify }: { date: string; close: (
                     setAttendance(current => ({ ...current, [employee.id]: event.target.value as AttendanceChoice }));
                   }}>
                     <option value="">Choisir une situation</option>
-                    {(Object.entries(attendanceLabels) as [AttendanceStatus, string][]).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+                    {options.map(([status, label]) => <option key={status} value={status}>{label}</option>)}
                   </Select>
                 </Field>
+                {restDay && !hasTake && <p className="form-note"><AlertCircle size={15} /> Jour de repos bloquant : repos obligatoire pour {employee.name}.</p>}
+                {restDay && hasTake && <p className="form-note orange-text"><AlertCircle size={15} /> Fiche déjà validée ce jour de repos : « A travaillé » est conservé pour cette journée.</p>}
+                {!restDay && <p className="form-note">Jour de repos habituel : {['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'][employee.restDay]}. Le repos ne peut pas être choisi aujourd’hui.</p>}
                 {attendance[employee.id] === 'absent' && <p className="form-note orange-text"><AlertCircle size={15} /> Absence : une retenue fixe de 1 000 FCFA sera appliquée sur la paie.</p>}
                 {attendance[employee.id] === 'rest' && <p className={`form-note ${repeatRest ? 'orange-text' : ''}`}>{repeatRest ? 'Un jour de repos est déjà enregistré pour cette semaine.' : 'Repos hebdomadaire.'}</p>}
                 {attendance[employee.id] === 'worked' && !hasTake && <p className="form-note">Aucune prise de produit : 0 FCFA en cash et Momo. Aucun chiffre de vente ni manquant ne sera créé.</p>}

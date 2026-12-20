@@ -17,7 +17,7 @@ async function snapshot() { return (await db.query<{ result: { data: Data } }>('
 async function record(id: string) { return (await snapshot()).operations!.find(row => row.id === id)!; }
 async function edit(id: string, payload: object) { const operation = await record(id); return command('operation.edit', { id, version: operation.version, reason: 'Correction après vérification', payload }); }
 async function remove(id: string) { return command('operation.delete', { id, version: (await record(id)).version, reason: 'Suppression de saisie erronée' }); }
-async function employee() { const id = randomUUID(); await command('employee.create', { id, name: 'Serveuse test', phone: '', sponsor: '', hiredOn: '2026-01-01', salary: 30000, restDay: 0, color: '#dddddd' }); return id; }
+async function employee() { const id = randomUUID(); await command('employee.create', { id, name: 'Serveuse test', phone: '', sponsor: '', hiredOn: '2026-01-01', salary: 30000, restDay: (new Date(`${date}T12:00:00Z`).getUTCDay() + 1) % 7, color: '#dddddd' }); return id; }
 async function product() { const id = randomUUID(); await command('product.create', { id, name: `Bière ${id}`, family: 'sobebra', category: 'Locale', pack: 24, cost: 300, price: 500, casePrice: 12000, stock: 240, threshold: 0 }); return id; }
 let date: string;
 beforeAll(async () => {
@@ -44,6 +44,43 @@ import { afterEach } from 'vitest';
 afterEach(async () => { await db.exec('rollback'); });
 
 describe.sequential('five-hour server correction window', () => {
+  it('moves only available reserve to a manager, rejects reuse and restores an annulled transfer', async () => {
+    const pid=await product(), entryId=randomUUID();
+    const input={id:entryId,date,managerId:manager,note:'Neuf casiers confiés',lines:[{productId:pid,quantity:216}]};
+    const request=await command('manager.entrust',input);
+    await command('manager.entrust',input,request);
+    expect((await snapshot()).products.find(p=>p.id===pid)).toMatchObject({stock:240,reserveStock:24});
+    await expect(command('manager.entrust',{...input,id:randomUUID()})).rejects.toThrow('Réserve insuffisante');
+    await command('manager.reverse',{id:entryId,reason:'Retour de tous les casiers'});
+    expect((await snapshot()).products.find(p=>p.id===pid)).toMatchObject({stock:240,reserveStock:240});
+  });
+
+  it('replays reserve counts and transfers atomically and refuses counting by a manager', async () => {
+    const pid=await product();
+    const count={productId:pid,date,actual:216,note:'Comptage de la réserve'};
+    const request=await command('stock.reserve',count);
+    const input={id:randomUUID(),date,managerId:manager,note:'Remise totale',lines:[{productId:pid,quantity:216}]};
+    const transfer=await command('manager.entrust',input);
+    expect((await snapshot()).products.find(p=>p.id===pid)?.reserveStock).toBe(0);
+    await expect(edit(request,{...count,actual:200})).rejects.toThrow('Réserve insuffisante');
+    expect((await snapshot()).products.find(p=>p.id===pid)?.reserveStock).toBe(0);
+    await edit(transfer,{...input,lines:[{productId:pid,quantity:192}]});
+    expect((await snapshot()).products.find(p=>p.id===pid)?.reserveStock).toBe(24);
+    await remove(transfer);
+    expect((await snapshot()).products.find(p=>p.id===pid)?.reserveStock).toBe(216);
+    await user(manager);
+    await expect(command('stock.reserve',count)).rejects.toThrow('administrateur');
+  });
+
+  it('adds deliveries to the reserve and prevents cancelling quantities already transferred', async () => {
+    const pid=await product(),receiptId=randomUUID();
+    await command('stock.supply',{id:receiptId,productId:pid,date,quantity:24,purchaseAmount:7200,supplier:'Fournisseur',note:'Nouvelle livraison'});
+    expect((await snapshot()).products.find(p=>p.id===pid)).toMatchObject({stock:264,reserveStock:264});
+    await command('manager.entrust',{id:randomUUID(),date,managerId:manager,note:'Remise de tout le stock',lines:[{productId:pid,quantity:264}]});
+    await expect(command('stock.receipt.reverse',{id:receiptId,reason:'Annulation impossible après remise'})).rejects.toThrow('déjà été confiée');
+    expect((await snapshot()).products.find(p=>p.id===pid)).toMatchObject({stock:264,reserveStock:0});
+  });
+
   it('replays a closed day and preserves linked debt identities after a receipt edit', async () => {
     const eid = await employee(), pid = await product();
     await command('manager.entrust', { id: randomUUID(), date, managerId: manager, note: 'Stock confié réel', lines: [{ productId: pid, quantity: 100 }] });

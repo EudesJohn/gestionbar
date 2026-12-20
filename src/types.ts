@@ -8,6 +8,8 @@ export interface Employee {
   color: string; restDay: number; paymentDelayDays?: number | null;
   approvalStatus?: 'approved' | 'pending' | 'rejected'; requestedBy?: string; approvedBy?: string;
   approvedAt?: string; rejectionReason?: string; attendanceFrom?: string;
+  releaseStatus?: 'pending' | 'approved' | 'rejected'; releaseRequestedOn?: string; releaseReason?: string;
+  releaseRequestedBy?: string; releaseDecidedBy?: string; releaseDecidedAt?: string; releaseRejectionReason?: string;
 }
 export type AttendanceStatus = 'worked' | 'rest' | 'absent';
 export interface Attendance { id: string; employeeId: string; date: string; status: AttendanceStatus; author: string; createdAt: string; reason?: string }
@@ -17,6 +19,7 @@ export interface Product {
   pack: number; cost: number; price: number; threshold: number; stock: number;
   stockUnit?: 'case' | 'bottle';
   family?: 'sobebra' | 'other'; casePrice?: number; priceQuantity?: number;
+  reserveStock?: number | null;
 }
 export interface ClientCredit { client: string; contact: string; amount: number }
 export interface SaleLine { productId: string; received: number; sold: number; price: number; priceQuantity?: number; cost: number; casesSold?: number; casePrice?: number; amount?: number }
@@ -59,11 +62,12 @@ export interface ManagerEntry {
   merchandiseDelta: number; cashDelta: number; momoDelta: number; employeeDebt: number;
   note: string; sheetId?: string; reversalOf?: string; lines?: CustodyLine[];
   sobebraDelta?: number; otherDelta?: number;
+  reserveTracked?: boolean;
 }
 export interface ManagerInventory { id: string; managerId: string; date: string; expected: number; actual: number; gap: number; note: string }
 export interface Settings {
   barName: string; location: string; shortageAlert: number; debtLimit: number;
-  advanceLimit: number; deductionCap: number; closingTime: string; creditAllowed: boolean;
+  advanceLimit: number; deductionCap: number; creditAllowed: boolean;
   paymentDelayDays?: number;
 }
 export interface StockReceipt { id: string; productId: string; date: string; quantity: number; purchaseAmount: number; supplier: string; reference: string; cost: number; price: number; priceQuantity?: number; createdAt: string }
@@ -83,6 +87,7 @@ export interface StockReversal { id:string;receiptId?:string;inventoryId?:string
 export interface Payslip { id: string; number: string; periodId: string; previousSlipId?: string; reason: string; createdAt: string; snapshot: PayslipSnapshot; archived?: boolean }
 export interface Data {
   correctionVersion?: number;
+  reserveVersion?: number;
   operations?: OperationRecord[];
   payslipArchives?: Payslip[];
   securityVersion?: number;
@@ -116,11 +121,14 @@ export type Command =
   | { type: 'employee.reject'; payload: { id: string; reason: string } }
   | { type: 'attendance.correct'; payload: { id: string; status: AttendanceStatus; reason: string } }
   | { type: 'employee.depart'; payload: { id: string; date: string; reason: string } }
+  | { type: 'employee.depart.approve'; payload: { id: string } }
+  | { type: 'employee.depart.reject'; payload: { id: string; reason: string } }
   | { type: 'employee.salary'; payload: { id: string; salary: number } }
   | { type: 'product.create'; payload: Product }
   | { type: 'product.update'; payload: Product }
   | { type: 'stock.supply'; payload: { id?:string;productId: string; quantity: number; note: string; date: string; purchaseAmount?: number; supplier?: string; reference?: string } }
   | { type: 'stock.inventory'; payload: { productId: string; actual: number; note: string; date: string } }
+  | { type: 'stock.reserve'; payload: { productId: string; actual: number; note: string; date: string } }
   | { type: 'inventory.record'; payload: { id: string; date: string; kind: Inventory['kind']; note: string; lines: { productId: string; actual: number }[] } }
   | {type:'stock.receipt.reverse'|'inventory.reverse';payload:{id:string;reason:string}}
   | { type: 'punishment.propose'; payload: Omit<Punishment, 'status' | 'author' | 'createdAt'> }

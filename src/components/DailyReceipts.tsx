@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Download, Plus } from 'lucide-react';
 import { useStore } from '../store';
-import { attendanceLabels } from '../lib/attendance';
+import { attendanceLabels, isRestDay } from '../lib/attendance';
 import { dailyReceiptProgress } from '../lib/daily-receipts';
 import { activeSheets, summary } from '../lib/domain';
 import { dateLabel, fcfa, today, uid } from '../lib/format';
@@ -22,7 +22,11 @@ export function DailyEmployeeForm({ date, close, notify }: Props) {
   const [employeeId, setEmployeeId] = useState(available[0]?.employee.id || '');
   const saved = data.attendance?.find(a => a.date === entryDate && a.employeeId === employeeId);
   const [choice, setChoice] = useState<AttendanceStatus | ''>('');
-  const status = saved?.status || choice;
+  const selected = data.employees.find(e => e.id === employeeId) || available.find(row => row.employee.id === employeeId)?.employee;
+  const restDay = !!selected && isRestDay(selected, entryDate);
+  const hasValidated = !!employeeId && data.sheets.some(sheet => sheet.employeeId === employeeId && sheet.date === entryDate && sheet.status === 'validated');
+  const allowedStatuses: AttendanceStatus[] = restDay ? (hasValidated ? ['worked'] : ['rest']) : ['worked', 'absent'];
+  const status = saved?.status || (restDay ? (hasValidated ? 'worked' : 'rest') : choice);
   const [cash, setCash] = useState(0), [momo, setMomo] = useState(0), [shortage, setShortage] = useState(0);
   const [clients, setClients] = useState<ClientCredit[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -48,7 +52,10 @@ export function DailyEmployeeForm({ date, close, notify }: Props) {
         <p className="form-note">{available.length} serveuse(s) encore à renseigner · Gérant : {profile?.name}</p>
         {available.length ? <>
           <Field label="Serveuse"><Select value={employeeId} onChange={e => { setEmployeeId(e.target.value); reset(); }} required><option value="">Choisir une serveuse</option>{available.map(row => <option key={row.employee.id} value={row.employee.id}>{row.employee.name}</option>)}</Select></Field>
-          <Field label="Situation de la serveuse"><Select value={status} onChange={e => setChoice(e.target.value as AttendanceStatus)} disabled={!!saved} blocked={{ title: 'Présence déjà enregistrée', reason: 'La situation de cette serveuse a déjà été enregistrée pour cette date.', steps: ['Conservez cette situation pour terminer son point. Pour la corriger, demandez à l’administrateur de vérifier le point de cette journée.'] }} required><option value="">Choisir une situation</option>{Object.entries(attendanceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
+          <Field label="Situation de la serveuse"><Select value={status} onChange={e => setChoice(e.target.value as AttendanceStatus)} disabled={!!saved} blocked={{ title: 'Présence déjà enregistrée', reason: 'La situation de cette serveuse a déjà été enregistrée pour cette date.', steps: ['Conservez cette situation pour terminer son point. Pour la corriger, demandez à l’administrateur de vérifier le point de cette journée.'] }} required><option value="">Choisir une situation</option>{Object.entries(attendanceLabels).filter(([value]) => saved ? value === saved.status : allowedStatuses.includes(value as AttendanceStatus)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
+          {restDay && !saved && status === 'rest' && <div className="info-box">Jour de repos bloquant : {selected?.name} est en repos obligatoire ce jour-là. Aucune absence ni prise ne peut être enregistrée.</div>}
+          {restDay && hasValidated && <div className="info-box">Fiche déjà validée ce jour de repos : « A travaillé » est conservé pour cette journée.</div>}
+          {selected && !restDay && !saved && <p className="form-note">Jour de repos habituel de {selected.name} : {['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'][selected.restDay]}. Le repos ne peut pas être choisi aujourd’hui.</p>}
           {status === 'worked' && <>
             <div className="form-grid"><Field label="Cash remis (FCFA)"><Input key={`${entryDate}:${employeeId}:cash`} {...amounts} value={cash} onChange={e => setCash(Number(e.target.value))} required /></Field><Field label="Momo remis (FCFA)"><Input key={`${entryDate}:${employeeId}:momo`} {...amounts} value={momo} onChange={e => setMomo(Number(e.target.value))} required /></Field></div>
             <Field label="Manquant (FCFA)" hint="Indiquez 0 s’il n’y a aucun manquant. Ce montant sera pris en compte dans la paie."><Input key={`${entryDate}:${employeeId}:shortage`} {...amounts} value={shortage} onChange={e => setShortage(Number(e.target.value))} required /></Field>
@@ -63,7 +70,7 @@ export function DailyEmployeeForm({ date, close, notify }: Props) {
             <div className="calculation-result"><span>Total déclaré<small>Cash + Momo + manquant + dettes clients</small></span><strong>{fcfa(cash + momo + shortage + credits)}</strong></div>
           </>}
           {status === 'absent' && <div className="info-box">N’a pas travaillé : 1 000 FCFA seront déduits de sa paie pour cette journée.</div>}
-          {status === 'rest' && <div className="info-box">Repos hebdomadaire payé : un seul jour de repos par semaine, au jour habituel de cette serveuse.</div>}
+          {status === 'rest' && <div className="info-box">Repos hebdomadaire payé : jour de repos bloquant, un seul jour de repos par semaine au jour habituel de cette serveuse.</div>}
         </> : <p className="success-box"><Check size={18} /> Toutes les serveuses sont renseignées pour cette journée.</p>}
         <ErrorMessage error={error} />
       </div>

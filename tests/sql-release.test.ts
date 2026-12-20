@@ -55,11 +55,28 @@ async function snapshot() {
 }
 
 describe.sequential('complete SQL file for Supabase SQL Editor', () => {
+  it('preserves historical custody and requires a real reserve count before a new transfer',async()=>{
+    await fixture(21);await user();
+    const date=(await db!.query<{date:string}>('select public.local_day()::text date')).rows[0].date;
+    await command('manager.entrust',{id:randomUUID(),managerId:manager,date,note:'Ancienne remise répétable',lines:[{productId:product,quantity:216}]});
+    const before=await snapshot();
+    await db!.exec(sql);
+    const migrated=await snapshot();
+    expect(migrated.reserveVersion).toBe(1);
+    expect(migrated.products.find(p=>p.id===product)).toMatchObject({stock:240,reserveStock:null});
+    expect(migrated.managerLedger.map(entry=>entry.merchandiseDelta)).toEqual(before.managerLedger.map(entry=>entry.merchandiseDelta));
+    await expect(command('manager.entrust',{id:randomUUID(),managerId:manager,date,note:'Nouvelle remise bloquée',lines:[{productId:product,quantity:24}]})).rejects.toThrow('Comptez d’abord');
+    await command('stock.reserve',{productId:product,date,actual:24,note:'Une caisse encore en réserve'});
+    await command('manager.entrust',{id:randomUUID(),managerId:manager,date,note:'Dernier casier disponible',lines:[{productId:product,quantity:24}]});
+    expect((await snapshot()).products.find(p=>p.id===product)).toMatchObject({stock:240,reserveStock:0});
+    await db!.exec(sql);
+    expect((await snapshot()).products.find(p=>p.id===product)?.reserveStock).toBe(0);
+  },60000);
   it.each([5, 7, 10, 12, 13, 14, 15, 16, 17, 18, 19])('updates a base at migration %i and safely accepts a second execution', async through => {
     await fixture(through);
     const result = await db!.exec(sql);
     const controls = result.at(-1)!.rows[0] as Record<string, unknown>;
-    expect(controls.resultat).toBe('Livraison SQL 006 a 021 terminee');
+    expect(controls.resultat).toBe('Livraison SQL 006 a 024 terminee');
     for (const [key, value] of Object.entries(controls)) if (key.endsWith('_ok')) expect(value, key).toBe(true);
     await user();
     let data = await snapshot();
@@ -120,8 +137,10 @@ describe.sequential('complete SQL file for Supabase SQL Editor', () => {
   it('records direct receipts with explicit shortage and client debt, requires every employee, and debits each family once', async () => {
     await fixture(18); await db!.exec(sql); await user();
     const date = (await db!.query<{ date: string }>('select public.local_day()::text as date')).rows[0].date;
+    const restDay = (new Date(`${date}T12:00:00Z`).getUTCDay() + 1) % 7;
+    await db!.query('update public.employees set rest_day=$1 where id=$2', [restDay, employee]);
     const absent = randomUUID(), otherProduct = randomUUID();
-    await command('employee.create', { id: absent, name: 'Serveuse absente', hiredOn: date, salary: 45000, phone: '', sponsor: '', color: '#dddddd', restDay: 0 });
+    await command('employee.create', { id: absent, name: 'Serveuse absente', hiredOn: date, salary: 45000, phone: '', sponsor: '', color: '#dddddd', restDay });
     await command('manager.entrust', { id: randomUUID(), managerId: manager, date, note: 'Stock confié pour le point', lines: [{ productId: product, quantity: 100 }] });
     await command('product.create', { id: otherProduct, name: 'Autre produit du comptoir', family: 'other', category: 'Autre', pack: 1, stock: 100, price: 500, cost: 200, threshold: 0 });
     await command('manager.entrust', { id: randomUUID(), managerId: manager, date, note: 'Autres marchandises confiées', lines: [{ productId: otherProduct, quantity: 20 }] });
@@ -145,7 +164,16 @@ describe.sequential('complete SQL file for Supabase SQL Editor', () => {
     await db!.query('select public.apply_command($1,$2::jsonb)', [requestId, JSON.stringify(request)]);
     await db!.query('select public.apply_command($1,$2::jsonb)', [finalizeId, JSON.stringify(finalize)]);
     expect(await snapshot()).toEqual(after);
-    await expect(command('employee.depart', { id: employee, date, reason: 'Fin du contrat' })).rejects.toThrow('administrateur');
+    await expect(command('employee.depart.approve', { id: employee })).rejects.toThrow('administrateur');
+    await command('employee.depart', { id: employee, date, reason: 'Faute grave pendant le service' });
+    const pendingRelease = (await snapshot()).employees.find(e => e.id === employee);
+    expect(pendingRelease).toMatchObject({ status: 'active', releaseStatus: 'pending', releaseReason: 'Faute grave pendant le service', departedOn: null });
+    await user();
+    await expect(command('employee.depart', { id: employee, date, reason: 'Nouvelle demande en attente' })).rejects.toThrow('déjà en attente');
+    await command('employee.depart.approve', { id: employee });
+    const released = (await snapshot()).employees.find(e => e.id === employee);
+    expect(released).toMatchObject({ status: 'departed', releaseStatus: 'approved', departedOn: date, departureReason: 'Faute grave pendant le service', releaseDecidedBy: admin });
+    expect((await snapshot()).employees.filter(e => e.status === 'active').some(e => e.id === employee)).toBe(false);
     await db!.exec('reset role'); await user();
     await command('manager.entrust', { id: randomUUID(), managerId: manager, date, note: 'Recharge après le point', lines: [{ productId: product, quantity: 10 }] });
     const recharged = await snapshot();
@@ -183,6 +211,49 @@ describe.sequential('complete SQL file for Supabase SQL Editor', () => {
     const data = await snapshot();
     expect(data.payPeriods?.find(p => p.id === period)).toMatchObject({ net: 28000, deductions: 2000, reservations: [{ debtId: shortage, amount: 2000 }] });
     expect(data.debts.find(d => d.id === clientDebt)).toMatchObject({ balance: 5000, employeeId: employee });
+  }, 60000);
+
+  it('blocks non-rest attendance and has no closing hour', async () => {
+    await fixture(18); await db!.exec(sql); await user();
+    const date = (await db!.query<{ date: string }>('select public.local_day()::text as date')).rows[0].date;
+    const dow = new Date(`${date}T12:00:00Z`).getUTCDay();
+    const otherDay = (dow + 1) % 7;
+    await db!.query('update public.employees set rest_day=$1, approved_at=now() where id=$2', [otherDay, employee]);
+    await db!.query("update public.bar_settings set attendance_starts_on=$1,daily_receipt_starts_on=$1 where id=1", [date]);
+    await expect(command('attendance.record', { id: randomUUID(), date, employeeId: employee, status: 'rest' })).rejects.toThrow('jour de repos habituel');
+    await db!.query('update public.employees set rest_day=$1 where id=$2', [dow, employee]);
+    await expect(command('attendance.record', { id: randomUUID(), date, employeeId: employee, status: 'worked' })).rejects.toThrow('Jour de repos bloquant');
+    await expect(command('attendance.record', { id: randomUUID(), date, employeeId: employee, status: 'absent' })).rejects.toThrow('Jour de repos bloquant');
+    await command('attendance.record', { id: randomUUID(), date, employeeId: employee, status: 'rest' });
+    expect((await snapshot()).attendance?.find(a => a.employeeId === employee && a.date === date)?.status).toBe('rest');
+    const previous = new Date(`${date}T12:00:00Z`);
+    do { previous.setUTCDate(previous.getUTCDate() - 1); } while (previous.getUTCDay() !== 0);
+    const restDate = previous.toISOString().slice(0, 10);
+    await db!.query('update public.employees set rest_day=0 where id=$1', [employee]);
+    await command('manager.entrust', { id: randomUUID(), managerId: manager, date: restDate, note: 'Stock pour test repos', lines: [{ productId: product, quantity: 10 }] });
+    await expect(command('sheet.create', { id: randomUUID(), mode: 'amount', date: restDate, employeeId: employee, managerId: manager, merchandiseValue: 8000, cash: 8000, momo: 0, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '', clientCredits: [], note: '' })).rejects.toThrow('Jour de repos bloquant');
+    const snapshotData = await snapshot();
+    expect(snapshotData.settings).not.toHaveProperty('closingTime');
+    const closingColumn = await db!.query<{ count: number }>("select count(*)::int count from information_schema.columns where table_schema='public' and table_name='bar_settings' and column_name='closing_time'");
+    expect(closingColumn.rows[0].count).toBe(0);
+  }, 60000);
+
+  it('keeps a player active when a manager requests a release and allows the admin to reject it', async () => {
+    await fixture(23); await db!.exec(sql); await user();
+    const date = (await db!.query<{ date: string }>('select public.local_day()::text as date')).rows[0].date;
+    await db!.exec('set role authenticated'); await user(manager);
+    await command('employee.depart', { id: employee, date, reason: 'Mauvaise conduite pendant le service' });
+    await expect(command('employee.depart.reject', { id: employee, reason: 'À vérifier' })).rejects.toThrow('administrateur');
+    const managerView = (await snapshot()).employees.find(e => e.id === employee);
+    expect(managerView).toMatchObject({ status: 'active', releaseStatus: 'pending', releaseReason: 'Mauvaise conduite pendant le service' });
+    expect(managerView?.releaseRequestedBy).toBeNull();
+    expect(managerView?.releaseDecidedBy).toBeNull();
+    await expect(command('employee.depart.approve', { id: employee })).rejects.toThrow('administrateur');
+    await user();
+    await expect(command('employee.depart.reject', { id: employee, reason: 'x' })).rejects.toThrow('3 à 500');
+    await command('employee.depart.reject', { id: employee, reason: 'Version à vérifier avec le gérant' });
+    const rejected = (await snapshot()).employees.find(e => e.id === employee);
+    expect(rejected).toMatchObject({ status: 'active', releaseStatus: 'rejected', releaseRejectionReason: 'Version à vérifier avec le gérant', releaseDecidedBy: admin });
   }, 60000);
 
   it('rolls back preceding stages and the stock conversion if an intermediate stage is incomplete', async () => {

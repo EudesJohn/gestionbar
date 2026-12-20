@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand, managerFamilyBalance } from '../src/lib/domain';
-import { assertDailyAttendance, recordAttendance } from '../src/lib/attendance';
+import { assertDailyAttendance, recordAttendance, weekdayOf } from '../src/lib/attendance';
 import { calculatePeriod } from '../src/lib/business';
 import { emptyData } from '../src/lib/seed';
 import { today } from '../src/lib/format';
@@ -8,6 +8,7 @@ import type { Attendance, Command, Data, Employee, PayPeriod, Product, Profile }
 
 const admin: Profile = { id: 'admin', name: 'Admin', role: 'admin' };
 const manager: Profile = { id: 'manager', name: 'Gérant', role: 'manager' };
+const otherDay = (date: string) => (weekdayOf(date) + 1) % 7;
 
 function fixture(): Data {
   const data = emptyData();
@@ -51,9 +52,10 @@ describe('attendance rules in the domain', () => {
     const date = today();
     data.dailyControlVersion = 1;
     data.attendanceStartsOn = date;
+    const restDay = otherDay(date);
     data.employees.push(
-      employee('approved-one', { attendanceFrom: date }),
-      employee('approved-two', { attendanceFrom: date }),
+      employee('approved-one', { attendanceFrom: date, restDay }),
+      employee('approved-two', { attendanceFrom: date, restDay }),
       employee('pending', { approvalStatus: 'pending', attendanceFrom: date }),
       employee('departed', { status: 'departed', departedOn: '2026-01-02', attendanceFrom: date }),
     );
@@ -96,7 +98,7 @@ describe('attendance rules in the domain', () => {
     const data = applyCommand(source, {
       type: 'employee.create', payload: {
         id: 'pending-hire', name: 'Nouvelle employée', phone: '', sponsor: '', hiredOn: today(), salary: 30000,
-        restDay: 0, color: '#dddddd', status: 'active',
+        restDay: otherDay(today()), color: '#dddddd', status: 'active',
       },
     }, manager, { uid: ids(), now: `${today()}T12:00:00.000Z` });
     expect(data.employees[0]).toMatchObject({ approvalStatus: 'pending', salary: 0 });
@@ -127,12 +129,13 @@ describe('attendance rules in the domain', () => {
     }, admin).payPeriods?.map(period => period.id)).toContain('approved-period');
   });
 
-  it('denies managers departure, rejection, approval, and attendance correction commands', () => {
+  it('denies managers approval, rejection, release decisions, and attendance correction commands', () => {
     const data = fixture();
     data.employees.push(employee('active'), employee('pending', { approvalStatus: 'pending', salary: 0 }));
     data.attendance = [attendance('row', 'active', today(), 'worked')];
     const commands: Command[] = [
-      { type: 'employee.depart', payload: { id: 'active', date: today(), reason: 'Fin de contrat' } },
+      { type: 'employee.depart.approve', payload: { id: 'active' } },
+      { type: 'employee.depart.reject', payload: { id: 'active', reason: 'Refusée par le gérant' } },
       { type: 'employee.reject', payload: { id: 'pending', reason: 'Demande non retenue' } },
       { type: 'employee.approve', payload: { id: 'pending', salary: 30000, hiredOn: today() } },
       { type: 'attendance.correct', payload: { id: 'row', status: 'absent', reason: 'Erreur de saisie corrigée' } },
@@ -143,9 +146,76 @@ describe('attendance rules in the domain', () => {
     }
   });
 
+  it('keeps a manager release request pending until an administrator approves and removes the employee from the roster', () => {
+    let data = fixture();
+    data.employees.push(employee('active'));
+    data = applyCommand(data, {
+      type: 'employee.depart', payload: { id: 'active', date: today(), reason: 'Mauvaise conduite pendant le service' },
+    }, manager, { uid: ids(), now: `${today()}T12:00:00.000Z` });
+    const pending = data.employees.find(e => e.id === 'active')!;
+    expect(pending).toMatchObject({
+      status: 'active', releaseStatus: 'pending', releaseReason: 'Mauvaise conduite pendant le service', releaseRequestedBy: manager.id,
+    });
+    expect(pending.departedOn).toBeUndefined();
+    expect(() => applyCommand(data, {
+      type: 'employee.depart', payload: { id: 'active', date: today(), reason: 'Seconde demande' },
+    }, manager)).toThrow('déjà en attente');
+
+    data = applyCommand(data, { type: 'employee.depart.approve', payload: { id: 'active' } }, admin, { uid: ids(), now: `${today()}T13:00:00.000Z` });
+    expect(data.employees.find(e => e.id === 'active')).toMatchObject({
+      status: 'departed', releaseStatus: 'approved', departedOn: today(),
+      departureReason: 'Mauvaise conduite pendant le service', releaseDecidedBy: admin.id,
+    });
+    expect(data.employees.filter(e => e.status === 'active')).toHaveLength(0);
+  });
+
+  it('keeps an employee active when an administrator rejects a pending release', () => {
+    let data = fixture();
+    data.employees.push(employee('active'));
+    data = applyCommand(data, {
+      type: 'employee.depart', payload: { id: 'active', date: today(), reason: 'Mauvaise conduite signalée' },
+    }, manager, { uid: ids(), now: `${today()}T12:00:00.000Z` });
+    data = applyCommand(data, {
+      type: 'employee.depart.reject', payload: { id: 'active', reason: 'Version à vérifier avec le gérant' },
+    }, admin, { uid: ids(), now: `${today()}T13:00:00.000Z` });
+    expect(data.employees.find(e => e.id === 'active')).toMatchObject({
+      status: 'active', releaseStatus: 'rejected',
+      releaseRejectionReason: 'Version à vérifier avec le gérant', releaseDecidedBy: admin.id,
+    });
+    expect(data.employees.filter(e => e.status === 'active')).toHaveLength(1);
+  });
+
+  it('blocks work and absence on the usual rest day and allows only the rest status', () => {
+    const data = fixture();
+    const date = today();
+    data.employees.push(employee('server', { restDay: weekdayOf(date) }));
+    expect(() => recordAttendance(data, date, [{ employeeId: 'server', status: 'worked' }], admin, ids(), `${date}T12:00:00.000Z`)).toThrow('Jour de repos bloquant');
+    expect(() => recordAttendance(data, date, [{ employeeId: 'server', status: 'absent' }], admin, ids(), `${date}T12:00:00.000Z`)).toThrow('Jour de repos bloquant');
+    recordAttendance(data, date, [{ employeeId: 'server', status: 'rest' }], admin, ids(), `${date}T12:00:00.000Z`);
+    expect(data.attendance).toMatchObject([{ employeeId: 'server', date, status: 'rest' }]);
+  });
+
+  it('blocks sheet creation on the usual rest day', () => {
+    const data = fixture();
+    const date = today();
+    data.employees.push(employee('server', { restDay: weekdayOf(date) }));
+    data.products.push({
+      id: 'bottle', name: 'Boisson', category: 'Locale', family: 'other', pack: 1, stock: 10,
+      cost: 200, price: 500, threshold: 1, stockUnit: 'bottle',
+    });
+    expect(() => applyCommand(data, {
+      type: 'sheet.create', payload: {
+        id: 'rest-sheet', date, employeeId: 'server', mode: 'products',
+        lines: [{ productId: 'bottle', received: 1, sold: 1, price: 500, cost: 200 }],
+        cash: 500, momo: 0, expense: 0, expenseNote: '', deposit: 0, credit: 0, client: '',
+        note: '', shortage: 0, status: 'validated', createdAt: '',
+      },
+    }, admin)).toThrow('Jour de repos bloquant');
+  });
+
   it('lets an administrator correct an attendance record with a reason', () => {
     const data = fixture();
-    data.employees.push(employee('active'));
+    data.employees.push(employee('active', { restDay: otherDay(today()) }));
     data.attendance = [attendance('row', 'active', today(), 'worked')];
 
     const corrected = applyCommand(data, {
@@ -225,7 +295,7 @@ describe('manager family allocation and stock accounting', () => {
 
   it('tracks entrusted and issued merchandise separately by family without corrupting physical stock', () => {
     const data = fixture();
-    data.employees.push(employee('server'));
+    data.employees.push(employee('server', { restDay: otherDay(today()) }));
     const sobebra: Product = {
       id: 'beer', name: 'Bière', category: 'Locale', family: 'sobebra', pack: 24, stock: 100,
       cost: 500, price: 1000, casePrice: 18000, threshold: 10, stockUnit: 'bottle',

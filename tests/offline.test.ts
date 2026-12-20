@@ -11,7 +11,7 @@ const queued = (command: Command, id = crypto.randomUUID()): QueuedCommand => ({
 function fixture() {
   const data = emptyData(); data.securityVersion = 1;
   data.products.push({ id: 'product', name: 'Casier', category: 'Locale', stock: 100, threshold: 2, cost: 4000, price: 6000, pack: 1, stockUnit: 'case' });
-  data.employees.push({ id: 'employee', name: 'Rose Test', salary: 30000, hiredOn: today(), phone: '', sponsor: '', color: '#ddd', restDay: 0, status: 'active' });
+  data.employees.push({ id: 'employee', name: 'Rose Test', salary: 30000, hiredOn: today(), phone: '', sponsor: '', color: '#ddd', restDay: (new Date(`${today()}T12:00:00Z`).getUTCDay() + 1) % 7, status: 'active' });
   return data;
 }
 function sheet(): Sheet {

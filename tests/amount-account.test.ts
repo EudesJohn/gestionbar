@@ -12,7 +12,7 @@ const manager: Profile = { id: randomUUID(), name: 'Gérant Test', role: 'manage
 function fixture() {
   const data = emptyData();
   data.products.push({ id: 'case', name: 'Casier test', category: 'Locale', stockUnit: 'case', pack: 1, price: 6000, cost: 4000, stock: 100, threshold: 2 });
-  data.employees.push({ id: 'employee', name: 'Rose Test', salary: 30000, phone: '', sponsor: '', hiredOn: shiftDate(today(), -60), color: '#dddddd', status: 'active', restDay: 0 });
+  data.employees.push({ id: 'employee', name: 'Rose Test', salary: 30000, phone: '', sponsor: '', hiredOn: shiftDate(today(), -60), color: '#dddddd', status: 'active', restDay: (new Date(`${today()}T12:00:00Z`).getUTCDay() + 1) % 7 });
   return data;
 }
 function amountSheet(overrides: Partial<Sheet> = {}): Sheet {

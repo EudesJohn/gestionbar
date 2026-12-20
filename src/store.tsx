@@ -291,6 +291,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return 'saved';
     }
     if (supabase && ['day.employee','day.finalize'].includes(command.type) && current.data.dailyReceiptVersion !== 1) throw new Error('Installez la mise à jour « points directs des serveuses » du fichier SQL complet avant cette opération.');
+    if (supabase && ['manager.entrust','stock.reserve'].includes(command.type) && current.data.featureVersion===4 && current.data.reserveVersion!==1) throw new Error('Installez la mise à jour « stock en réserve » du fichier SQL complet avant cette opération.');
     if (supabase && (['employee.approve','employee.reject','attendance.correct','manager.allocate'].includes(command.type) || (command.type === 'employee.create' && current.profile.role === 'manager')) && current.data.dailyControlVersion !== 1) throw new Error('Installez la mise à jour « pointage, embauches et familles de stock » dans le fichier SQL complet avant cette opération.');
     if (supabase && command.type === 'day.close' && current.data.dailyControlVersion !== 1 && (command.payload.attendance?.length || current.data.dailyControlVersion)) throw new Error('Installez la mise à jour « pointage, embauches et familles de stock » dans le fichier SQL complet avant de clôturer cette journée.');
     if (supabase && command.type === 'sheet.issue' && current.data.dailyCollectionVersion !== 1) throw new Error('Installez la mise à jour « point de la journée » dans la base avant d’enregistrer les produits pris.');

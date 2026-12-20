@@ -15,7 +15,9 @@ button, input, select, textarea { outline-offset: 4px; }
 button { color: inherit; border: 0; background: transparent; }
 button:active:not(:disabled) { filter: brightness(.96); }
 input, textarea, select { font-size: 14px; }
-input[type='number'] { font-variant-numeric: tabular-nums; }
+input[type='number'] { font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 input[type='checkbox'] { accent-color: var(--green); width: 16px; height: 16px; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 30px; letter-spacing: -1.1px; font-weight: 600; line-height: 1.3; }

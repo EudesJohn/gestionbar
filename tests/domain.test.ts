@@ -7,7 +7,7 @@ import type { Data, Profile, Sheet } from '../src/types';
 const admin: Profile = { id: uid(), name: 'Admin', role: 'admin' };
 function fixture(): Data {
   const data = emptyData();
-  data.employees.push({ id: 'employee', name: 'Grâce Adjovi', phone: '', sponsor: '', hiredOn: shiftDate(today(), -60), salary: 30000, status: 'active', restDay: 0, color: '#dddddd' });
+  data.employees.push({ id: 'employee', name: 'Grâce Adjovi', phone: '', sponsor: '', hiredOn: shiftDate(today(), -60), salary: 30000, status: 'active', restDay: (new Date(`${today()}T12:00:00Z`).getUTCDay() + 1) % 7, color: '#dddddd' });
   data.products.push({ id: 'product', name: 'Beaufort', category: 'Locale', pack: 24, cost: 500, price: 1000, stock: 200, threshold: 24 });
   return data;
 }

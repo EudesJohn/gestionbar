@@ -4,9 +4,9 @@ import type { Command, Data, Debt, DebtReference, Profile, QueuedCommand } from 
 export const commandLabels: Record<Command['type'], string> = {
   'operation.edit': 'Modification dans les 5 heures', 'operation.delete': 'Suppression dans les 5 heures',
   'day.employee': 'Point individuel et présence', 'day.finalize': 'Validation Sobebra et autres produits',
-  'employee.create': 'Ajout de personnel', 'employee.depart': 'Fin de contrat', 'employee.salary': 'Salaire de base',
+  'employee.create': 'Ajout de personnel', 'employee.depart': 'Libération en cours de journée', 'employee.depart.approve': 'Approbation de libération', 'employee.depart.reject': 'Refus de libération', 'employee.salary': 'Salaire de base',
   'employee.approve': 'Approbation d’embauche', 'employee.reject': 'Refus d’embauche', 'attendance.correct': 'Correction de présence', 'manager.allocate': 'Répartition du solde de marchandise',
-  'product.create': 'Ajout de produit', 'stock.supply': 'Approvisionnement', 'stock.inventory': 'Inventaire de la réserve',
+  'product.create': 'Ajout de produit', 'stock.supply': 'Approvisionnement', 'stock.inventory': 'Inventaire de la réserve', 'stock.reserve': 'Comptage de la réserve',
   'sheet.create': 'Fiche journalière', 'sheet.issue': 'Produits pris par une serveuse', 'sheet.reverse': 'Correction de fiche', 'debt.create': 'Dette ou avance',
   'debt.settle': 'Remboursement', 'payroll.pay': 'Paiement de salaire', 'day.close': 'Point de la journée', 'day.products': 'Rapport quotidien des produits',
   'settings.update': 'Paramètres du bar', 'profile.role': 'Droits d’accès', 'manager.entrust': 'Marchandise confiée',

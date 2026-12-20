@@ -3,7 +3,7 @@ import { shiftDate, today, uid } from './format';
 import { applyCommand,shortageValue } from './domain';
 
 export function emptyData(): Data {
-  return { calculationVersion: 3, employees: [], products: [], sheets: [], debts: [], settlements: [], movements: [], payrolls: [], audit: [], closures: [], managerLedger: [], managerInventories: [], settings: { barName: 'Le Comptoir', location: 'Pobè, Bénin', shortageAlert: 5000, debtLimit: 50000, advanceLimit: 15000, deductionCap: 50, closingTime: '23:00', creditAllowed: true } };
+  return { calculationVersion: 3, employees: [], products: [], sheets: [], debts: [], settlements: [], movements: [], payrolls: [], audit: [], closures: [], managerLedger: [], managerInventories: [], settings: { barName: 'Le Comptoir', location: 'Pobè, Bénin', shortageAlert: 5000, debtLimit: 50000, advanceLimit: 15000, deductionCap: 50, creditAllowed: true } };
 }
 export function createDemoData(): Data {
   const data = emptyData(); const date = today();
@@ -83,11 +83,17 @@ export function createDemoData(): Data {
   modern.dailyReceiptVersion=1;modern.dailyReceiptStartsOn=date;modern.dailyManagerPoints=[];
   for (const e of modern.employees) if (modern.sheets.some(s=>s.employeeId===e.id&&s.date===date&&s.status==='validated')&&!modern.attendance!.some(a=>a.date===date&&a.employeeId===e.id)) modern.attendance!.push({id:uid(),employeeId:e.id,date,status:'worked',author:'demo-manager',createdAt:new Date().toISOString()});
   modern.correctionVersion = 1; modern.operations = [];
+  modern.reserveVersion = 1;
+  for (const product of modern.products) product.reserveStock = product.stock;
   return modern;
 }
 export function upgradeDemoData(source:Data):Data {
   source = { ...source, correctionVersion: 1, operations: source.operations || [] };
   source=structuredClone(source);source.dailyReceiptVersion=1;source.dailyReceiptStartsOn||=today();source.dailyManagerPoints||=[];source.attendance||=[];
+  if (source.featureVersion===4 && source.reserveVersion!==1) {
+    source.reserveVersion=1;
+    for (const product of source.products) product.reserveStock=null;
+  }
   for(const sheet of source.sheets)if(sheet.date===today()&&sheet.status==='validated'&&!source.attendance.some(a=>a.date===sheet.date&&a.employeeId===sheet.employeeId))source.attendance.push({id:uid(),employeeId:sheet.employeeId,date:sheet.date,status:'worked',author:sheet.managerId||'demo-manager',createdAt:sheet.createdAt});
   if(source.featureVersion===4){const upgraded={...source,dailyProductReportVersion:1,pricingVersion:1,connectedManagerVersion:1,dailyCollectionVersion:1,dailyControlVersion:1,attendanceStartsOn:source.attendanceStartsOn||today(),attendance:source.attendance||[],employees:source.employees.map(e=>({...e,attendanceFrom:e.attendanceFrom||today()}))};for(const entry of upgraded.managerLedger){if(entry.kind==='entrust'&&!entry.lines?.length){entry.sobebraDelta??=Math.floor(entry.merchandiseDelta/2);entry.otherDelta??=entry.merchandiseDelta-entry.sobebraDelta;}if(entry.kind==='sales'&&entry.sheetId&&entry.sobebraDelta===undefined){const sheet=upgraded.sheets.find(s=>s.id===entry.sheetId);if(sheet){entry.sobebraDelta=-(sheet.lines.filter(l=>upgraded.products.find(p=>p.id===l.productId)?.family==='sobebra').reduce((n,l)=>n+(l.amount||0),0));entry.otherDelta=entry.merchandiseDelta-entry.sobebraDelta;}}}return upgraded;}
   const data=structuredClone(source);data.featureVersion=4;data.dailyProductReportVersion=1;data.pricingVersion=1;data.connectedManagerVersion=1;data.dailyCollectionVersion=1;data.dailyControlVersion=1;data.attendanceStartsOn=today();data.attendance??=[];for(const employee of data.employees)employee.attendanceFrom=today();data.settings.paymentDelayDays??=5;

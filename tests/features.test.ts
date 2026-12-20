@@ -20,7 +20,7 @@ async function product(name: string, stock = 240, other = false) {
   return id;
 }
 async function employee(salary = 30000) {
-  const id = randomUUID();await command('employee.create', { id, name: 'Grâce Adjovi', phone: '+229 01 97 12 34 56', sponsor: 'Mme Dossou', hiredOn: '2026-01-01', salary, color: '#dddddd', restDay: 0 });return id;
+  const id = randomUUID();await command('employee.create', { id, name: 'Grâce Adjovi', phone: '+229 01 97 12 34 56', sponsor: 'Mme Dossou', hiredOn: '2026-01-01', salary, color: '#dddddd', restDay: [1,2,3,4,5,6].find(day => day !== new Date(`${today()}T12:00:00Z`).getUTCDay())! });return id;
 }
 beforeAll(async () => {
   db = new PGlite();
@@ -98,7 +98,7 @@ describe.sequential('new business requirements in PostgreSQL', () => {
     await command('sheet.issue',{id:first,date,employeeId:eid,merchandiseValue:1000});
     await command('sheet.issue',{id:second,date,employeeId:eid,merchandiseValue:2000});
     let data=await snapshot();expect(data.sheets.filter(s=>s.employeeId===eid&&s.collectionStatus==='pending')).toHaveLength(2);
-    const request=randomUUID(),point={date,note:'',collections:[{employeeId:eid,cash:2000,momo:500,expense:0,expenseNote:'',clientCredits:[]}]};
+    const request=randomUUID(),point={date,note:'Service du dimanche',collections:[{employeeId:eid,cash:2000,momo:500,expense:0,expenseNote:'',clientCredits:[]}]};
     await command('day.close',point,request);await command('day.close',point,request);
     data=await snapshot();const takes=data.sheets.filter(s=>s.employeeId===eid&&s.date===date);
     expect(takes.map(s=>s.merchandiseValue).sort()).toEqual([1000,2000]);expect(takes.every(s=>s.collectionStatus==='recorded')).toBe(true);
@@ -122,14 +122,14 @@ describe.sequential('new business requirements in PostgreSQL', () => {
     await expect(command('sheet.issue',{...take,id:randomUUID(),merchandiseValue:2000},takeRequest)).rejects.toThrow('Identifiant');
     await user(manager);await command('sheet.issue',{id:second,date,employeeId:eid,merchandiseValue:2000});
     await expect(command('day.close',{date,note:'',collections:[{employeeId:eid,managerId:admin,cash:1000,momo:0,expense:0,expenseNote:'',clientCredits:[]}]})).rejects.toThrow('autre compte');
-    const request=randomUUID(),point={date,note:'',collections:[{employeeId:eid,cash:1500,momo:0,expense:200,expenseNote:'Transport justifié',clientCredits:[{client:'Client Koffi',contact:'97000000',amount:200}]}]};
+    const request=randomUUID(),point={date,note:'Deux comptes du jour',collections:[{employeeId:eid,cash:1500,momo:0,expense:200,expenseNote:'Transport justifié',clientCredits:[{client:'Client Koffi',contact:'97000000',amount:200}]}]};
     await command('day.close',point,request);await command('day.close',point,request);
     let data=await snapshot();expect(data.closures.some(c=>c.date===date)).toBe(false);expect(data.sheets.find(s=>s.id===second)).toMatchObject({cash:1500,expense:200,credit:200,shortage:100,collectionStatus:'recorded'});
     await expect(command('sheet.issue',{id:randomUUID(),date,employeeId:eid,merchandiseValue:1000})).rejects.toThrow('déjà enregistré');
     await user();const before=await snapshot();
     await expect(command('day.close',{date,note:'',collections:[{employeeId:eid,cash:1500,momo:0,expense:0,expenseNote:'',clientCredits:[]}]})).rejects.toThrow('dépasse');
     expect(await snapshot()).toEqual(before);
-    await command('day.close',{date,note:'',collections:[{employeeId:eid,managerId:admin,cash:1000,momo:0,expense:0,expenseNote:'',clientCredits:[]}]});
+    await command('day.close',{date,note:'Clôture des deux comptes',collections:[{employeeId:eid,managerId:admin,cash:1000,momo:0,expense:0,expenseNote:'',clientCredits:[]}]});
     data=await snapshot();expect(data.closures.some(c=>c.date===date)).toBe(true);
     expect(data.managerLedger.filter(l=>l.kind==='collection'&&[first,second].includes(l.sheetId||''))).toHaveLength(2);
     expect(data.managerLedger.find(l=>l.kind==='collection'&&l.sheetId===first)).toMatchObject({managerId:admin,cashDelta:1000});

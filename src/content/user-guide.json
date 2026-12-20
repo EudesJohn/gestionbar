@@ -50,15 +50,16 @@
     "summary": "Ajoutez les serveuses et gardez leurs coordonnées, contrats et historiques.",
     "roles": "Administrateur et gérant ; salaire de base réservé à l’administrateur",
     "steps": [
-      "Dans Personnel, choisissez Ajouter une serveuse. Renseignez son nom, son téléphone, sa personne de référence, sa date de prise de service et son jour de repos.",
+      "Dans Personnel, choisissez Ajouter une serveuse. Renseignez son nom, son téléphone, sa personne de référence, sa date de prise de service et son jour de repos (jour bloquant : ce jour-là, repos obligatoire sans absence ni prise).",
       "Une demande créée par le gérant reste en attente. L’administrateur confirme la date de prise de service et le salaire, ou refuse la demande avec un motif. Seule une embauche approuvée rejoint l’effectif et les paies.",
       "Cliquez sur la carte d’une serveuse pour consulter son dossier, ses ventes et ses dettes.",
       "Utilisez En service, Anciens contrats ou Tout le personnel, puis la recherche, pour retrouver un dossier.",
-      "Seul l’administrateur peut terminer un contrat. Ouvrez le dossier, choisissez Enregistrer une sortie, saisissez le motif et vérifiez la date avant confirmation.",
+      "Pour libérer une serveuse en cours de journée, ouvrez son dossier, choisissez Libérer en cours de journée et saisissez le motif. La demande d’un gérant reste en attente : l’administrateur peut l’approuver ou la refuser avec un motif. Une fois approuvée, la serveuse est marquée Libérée · ne travaille plus et retirée de l’effectif. L’administrateur peut aussi libérer directement, sans attente.",
       "Pour les absences et le délai de paiement individuel, ouvrez Salaires → période de la serveuse → Réglages de la serveuse et absences."
     ],
     "checks": [
-      "Une sortie conserve le dossier, les fiches, les dettes et les paiements passés.",
+      "Une libération conserve le dossier, les fiches, les dettes et les paiements passés ; la serveuse libérée ne fait plus partie de l’effectif actif.",
+      "Le jour de repos est bloquant : repos obligatoire ce jour-là, aucune absence ni prise ; le repos est refusé les autres jours. Une fiche déjà validée ce jour-là est conservée.",
       "Modifier le salaire du dossier ne réécrit pas les périodes de salaire déjà ouvertes."
     ],
     "example": "Une serveuse commence le 12 du mois : utilisez sa vraie date de prise de service pour que la période travaillée soit calculée correctement."
@@ -92,6 +93,9 @@
       "Cochez uniquement les produits réellement comptés. Pour Sobebra, saisissez casiers et bouteilles restantes ; pour les autres produits, saisissez les unités.",
       "Indiquez la date et une observation, relisez les quantités et les valeurs puis choisissez Valider le stock.",
       "Pour une livraison fournisseur, choisissez Approvisionner. Sélectionnez le produit, les quantités, le fournisseur, la référence du bon et la valeur d’achat totale réellement payée.",
+      "La colonne Réserve disponible indique ce qui reste chez le promoteur. Une remise au gérant diminue cette réserve, sans modifier le total physique du bar. Le comptoir affiche le reste, tous gérants réunis.",
+      "Si la réserve est signalée à compter, utilisez Compter la réserve sur le produit et saisissez uniquement les quantités encore chez le promoteur. Ce comptage classe le stock existant et conserve les comptes en valeur ; il ne crée pas un approvisionnement.",
+      "L’inventaire physique porte sur tout le bar. Les sorties physiques sont d’abord imputées au comptoir ; vérifiez ensuite la réserve avec Compter la réserve si des sorties ou des écarts concernent directement le promoteur.",
       "Pour les comptages suivants, choisissez Inventaire périodique. Comparez le stock précédent, les entrées, le comptage actuel, les ventes déduites et les ventes déclarées.",
       "Les onglets Stock, Inventaires, Livraisons et Mouvements permettent de retrouver chaque opération. Filtrez par famille ou recherchez un nom.",
       "Pour corriger une livraison ou un inventaire, choisissez Corriger par annulation et indiquez un motif détaillé. Annulez d’abord les comptages plus récents qui en dépendent, puis ressaisissez la bonne opération."
@@ -114,7 +118,7 @@
       "Choisissez A travaillé, Repos ou N’a pas travaillé. Pour une serveuse qui a travaillé, indiquez le cash remis, le Momo et le manquant constaté, même s’il vaut 0.",
       "S’il existe une dette client, ajoutez le nom, le numéro et le montant dû. La serveuse reste liée à cette vente pour le suivi ; la dette client n’est pas retenue sur son salaire.",
       "Choisissez Enregistrer et passer à la suivante. Toutes les serveuses approuvées doivent être renseignées, y compris celles sans vente. Après la dernière, la répartition des autres produits s’ouvre.",
-      "À partir de la date d’activation du pointage, renseignez chaque personne en service : A travaillé, Repos ou N’a pas travaillé. Une absence déclarée entraîne une retenue fixe de 1 000 FCFA sur le salaire.",
+      "À partir de la date d’activation du pointage, renseignez chaque personne en service : A travaillé, Repos ou N’a pas travaillé. Le jour de repos habituel est bloquant : la serveuse est en repos ce jour-là ; une absence ou une prise y est refusée, et une fiche déjà validée ce jour-là reste conservée. Le repos est refusé les autres jours. Une absence déclarée entraîne une retenue fixe de 1 000 FCFA sur le salaire.",
       "Le point en montants ne déclare pas de quantités par produit. Les quantités restent connues grâce au rapport quotidien facultatif ou au comptage physique.",
       "Un point enregistré garde ses montants. Les anciennes prises restent consultables avec leurs règles historiques ; une correction financière nécessite une régularisation administrateur."
     ],
@@ -144,7 +148,7 @@
       "L’original, l’auteur, le motif et les versions précédentes restent dans l’historique. Les anciens bulletins sont consultables comme archives avant correction ; les rapports utilisent les données corrigées."
     ],
     "checks": [
-      "À partir de l’activation du pointage, la clôture exige une situation pour toute l’équipe approuvée, même les jours sans vente. Le repos hebdomadaire est contrôlé et une absence entraîne une retenue de 1 000 FCFA par jour.",
+      "À partir de l’activation du pointage, la clôture exige une situation pour toute l’équipe approuvée, même les jours sans vente. Le jour de repos habituel est bloquant avec repos obligatoire ; le repos est refusé les autres jours et une absence entraîne une retenue de 1 000 FCFA par jour.",
       "Les 5 heures commencent à la première confirmation de l’opération par le serveur. Modifier la saisie ne relance jamais ce délai. À l’heure limite, la modification et la suppression sont interdites pour tous les comptes, administrateur compris.",
       "Une correction nécessite Internet, une session active et aucune opération en attente. Elle n’est pas placée dans la file hors connexion : synchronisez d’abord vos saisies. Les écritures antérieures à l’activation du journal ne reçoivent pas un nouveau délai.",
       "Les dossiers du personnel, le catalogue, les comptes utilisateurs et les paramètres restent modifiables au-delà de 5 heures. Les anciennes opérations conservent leurs références et tarifs."
@@ -159,7 +163,7 @@
     "steps": [
       "L’administrateur crée d’abord un compte Gérant dans Paramètres → Comptes & rôles, puis le sélectionne dans Compte du gérant.",
       "Le stock Sobebra et le stock Autres produits apparaissent en premier, avec leur total, comme sur le tableau de bord. Cash détenu, Momo détenu et valeur totale à justifier apparaissent ensuite.",
-      "Avec Confier des casiers, ajoutez les produits et les quantités remis sous sa responsabilité. La valeur est calculée au prix de vente.",
+      "Avec Confier des casiers, ajoutez les produits et les quantités remis sous sa responsabilité. La valeur est calculée au prix de vente. La réserve disponible diminue une seule fois ; une quantité supérieure à la réserve est refusée. Une annulation de remise restitue les quantités à la réserve si elles sont encore disponibles au comptoir.",
       "Les points individuels enregistrent le cash et le Momo remis sur le compte de la personne connectée. Dans Point de la journée, le sélecteur indique le nombre de points par compte et ouvre celui qui contient les saisies si votre compte est vide. La validation déduit la marchandise par famille. Au clic sur Valider, un stock confié insuffisant et un stock non réparti sont expliqués ensemble. Les boutons de correction ouvrent le compte concerné tout en conservant la saisie du point.",
       "Exemple de blocage : si le compte admin dispose de 55 080 FCFA non répartis, l’administrateur doit classer ce solde entre Sobebra et Autres produits. Si le total du point dépasse aussi 55 080 FCFA, il doit vérifier les montants et les marchandises réellement confiées. Une remise à zéro des saisies ne réapprovisionne pas le compte et ne répartit pas ce stock.",
       "Quand le promoteur reçoit réellement de l’argent, choisissez Enregistrer un dépôt. Indiquez Cash ou Mobile Money, le montant et une référence ou un destinataire.",
@@ -279,9 +283,9 @@
     "roles": "Administrateur uniquement",
     "steps": [
       "Dans Paramètres → Établissement, renseignez le nom du bar et la localisation. Ils apparaissent dans les fiches et rapports.",
-      "Réglez les seuils d’alerte, plafonds de dettes et d’avances, pourcentage maximal des retenues, délai global de paiement, heure de clôture souhaitée et autorisation des ventes à crédit.",
+      "Réglez les seuils d’alerte, plafonds de dettes et d’avances, pourcentage maximal des retenues, délai global de paiement et autorisation des ventes à crédit.",
       "Choisissez Enregistrer les paramètres. Les périodes de salaire déjà ouvertes gardent leurs références.",
-      "Dans Comptes & rôles, choisissez Créer un compte et renseignez un nom, une adresse e-mail, un mot de passe d’au moins 15 caractères et un rôle. Communiquez les identifiants directement à la personne.",
+      "Dans Comptes & rôles, choisissez Créer un compte et renseignez un nom, une adresse e-mail, un mot de passe d’au moins 15 caractères et un rôle. Pour créer un gérant, le bouton Créer un gérant ouvre directement le formulaire avec le rôle Gérant. Communiquez les identifiants directement à la personne.",
       "Pour modifier les droits d’une autre personne, sélectionnez Gérant, Administrateur ou Sans accès / suspendu puis confirmez. Vous ne pouvez pas suspendre votre propre compte depuis cette liste.",
       "Dans Mon compte, modifiez votre nom affiché, votre e-mail ou votre mot de passe. Les changements d’identifiants demandent le mot de passe actuel et une connexion Internet.",
       "Dans Journal d’activité, consultez la date, l’auteur, l’action et le détail des opérations. L’historique est consultable sans modification depuis cet écran."

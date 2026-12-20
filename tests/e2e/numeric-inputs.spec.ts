@@ -1,5 +1,34 @@
 import { expect, test } from '@playwright/test';
 
+test('amounts and quantities only change through typing, with no spin buttons or wheel stepping', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('navigation').getByRole('button', { name: 'Stock & inventaire', exact: true }).click();
+  await page.getByRole('button', { name: 'Approvisionner', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const cases = dialog.getByLabel('Quantité — casiers', { exact: true });
+  const purchase = dialog.getByLabel('Valeur d’achat totale (FCFA)', { exact: true });
+  for (const [field, value] of [[cases, '9'], [purchase, '2000']] as const) {
+    await field.fill(value);
+    await expect(field).toHaveCSS('appearance', 'textfield');
+    await field.press('ArrowUp');
+    await field.press('ArrowDown');
+    await expect(field).toHaveValue(value);
+    await field.hover();
+    await field.focus();
+    await page.mouse.wheel(0, 120);
+    await expect(field).not.toBeFocused();
+    await expect(field).toHaveValue(value);
+    await field.focus();
+    await page.mouse.wheel(0, -120);
+    await expect(field).not.toBeFocused();
+    await expect(field).toHaveValue(value);
+  }
+  await purchase.fill('');
+  await purchase.pressSequentially('2500');
+  await purchase.press('Tab');
+  await expect(purchase).toHaveValue('2500');
+});
+
 test('direct receipt amounts start empty and can be cleared, retyped and saved with no Mobile Money', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Enregistrer le point d’une serveuse', exact: true }).click();

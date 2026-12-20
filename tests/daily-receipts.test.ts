@@ -11,10 +11,11 @@ import { projectPending } from '../src/lib/offline';
 const manager: Profile = { id: 'manager', name: 'Gérant', role: 'manager' };
 const admin: Profile = { id: 'admin', name: 'Admin', role: 'admin' };
 const date = today();
+const dow = new Date(`${date}T12:00:00Z`).getUTCDay();
 function fixture() {
   const data = emptyData();
   Object.assign(data, { featureVersion: 4, dailyControlVersion: 1, attendanceStartsOn: date, dailyReceiptVersion: 1, dailyReceiptStartsOn: date, attendance: [], dailyManagerPoints: [] });
-  data.employees = ['one', 'two', 'three'].map(id => ({ id, name: `Serveuse ${id}`, hiredOn: '2026-01-01', salary: 45000, phone: '', sponsor: '', color: '#dddddd', status: 'active', restDay: new Date(`${date}T12:00:00Z`).getUTCDay() }));
+  data.employees = ['one', 'two', 'three'].map(id => ({ id, name: `Serveuse ${id}`, hiredOn: '2026-01-01', salary: 45000, phone: '', sponsor: '', color: '#dddddd', status: 'active', restDay: (dow + 1) % 7 }));
   data.managerLedger.push({ id: 'initial', managerId: manager.id, date, kind: 'entrust', merchandiseDelta: 2_000_000, sobebraDelta: 1_200_000, otherDelta: 800_000, cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: 'Remise initiale' });
   return data;
 }
@@ -30,6 +31,7 @@ describe('direct daily receipts', () => {
     expect(data.sheets[0]).toMatchObject({ merchandiseValue: 900000, shortage: 20000, entrySource: 'daily_receipt' });
     expect(() => finalize(data)).toThrow('chaque serveuse');
     data = record(data, 'two', { cash: 100000 });
+    data.employees.find(e => e.id === 'three')!.restDay = dow;
     data = record(data, 'three', { status: 'rest' });
     expect(dailyReceiptProgress(data, date).every(row => row.complete)).toBe(true);
     data = finalize(data);
@@ -55,6 +57,10 @@ describe('direct daily receipts', () => {
   it('blocks missing client contact, duplicate points, amounts on rest days, and negative or excessive splits', () => {
     expect(() => record(fixture(), 'one', { clientCredits: [{ client: 'Client', contact: '', amount: 1000 }] })).toThrow('numéro');
     expect(() => record(fixture(), 'one', { status: 'rest', cash: 1 })).toThrow('montants');
+    const resting = fixture(); resting.employees[0].restDay = dow;
+    expect(() => record(resting, 'one', { cash: 1000 })).toThrow('Jour de repos bloquant');
+    expect(() => record(resting, 'one', { status: 'absent' })).toThrow('Jour de repos bloquant');
+    expect(record(resting, 'one', { status: 'rest' }).attendance).toMatchObject([{ employeeId: 'one', status: 'rest' }]);
     let data = record(fixture(), 'one', { cash: 5000 });
     expect(() => record(data, 'one')).toThrow('déjà enregistré');
     data = record(record(data, 'two'), 'three');
@@ -65,6 +71,7 @@ describe('direct daily receipts', () => {
 
   it('prints every server with rest/absence and unchanged family and money totals', () => {
     let data = record(fixture(), 'one', { cash: 70000, momo: 20000, shortage: 10000 });
+    data.employees.find(e => e.id === 'two')!.restDay = dow;
     data = record(record(data, 'two', { status: 'rest' }), 'three', { status: 'absent' });
     data = finalize(data, 30000);
     const sections = buildReportSections(data, data.sheets, [manager, admin], { from: date, to: date });
@@ -82,6 +89,7 @@ describe('direct daily receipts', () => {
     data.managerLedger.push({ id: 'second-stock', managerId: second.id, date, kind: 'entrust', merchandiseDelta: 100000, sobebraDelta: 50000, otherDelta: 50000, cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: 'Deuxième comptoir' });
     data = record(data, 'one', { cash: 10000 });
     data = record(data, 'two', { cash: 20000 }, second);
+    data.employees.find(e => e.id === 'three')!.restDay = dow;
     data = record(data, 'three', { status: 'rest' });
     expect(() => applyCommand(data, { type: 'manager.deposit', payload: { id: 'too-soon', date, managerId: manager.id, amount: 1000, method: 'cash', note: 'Dépôt anticipé' } }, manager)).toThrow('répartition');
     data = finalize(data, 5000);

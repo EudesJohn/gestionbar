@@ -63,6 +63,9 @@ const stages = [
   { file: '202612110019_daily_control_employee_approval_and_manager_families.sql', installed: [table('attendance_records'), column('bar_settings','attendance_starts_on'), column('employees','approval_status'), column('manager_ledger','sobebra_delta'), column('manager_ledger','other_delta'), routine('apply_command_pre_019(uuid,jsonb)'), routine('get_snapshot_pre_019()')] },
   { file: '202612110020_direct_daily_receipts.sql', installed: [table('manager_daily_points'), column('bar_settings','daily_receipt_starts_on'), column('daily_sheets','entry_source'), routine('apply_command_pre_020(uuid,jsonb)'), routine('get_snapshot_pre_020()')] },
   { file: '202612110021_five_hour_operation_corrections.sql', installed: [table('operation_records'),table('operation_changes'),table('operation_revisions'),table('operation_runtime'),table('operation_documents'),routine('apply_command_pre_021(uuid,jsonb)'),routine('get_snapshot_pre_021()')] },
+  { file: '202612160022_reserve_stock.sql', installed: [column('products','reserve_stock'),column('manager_ledger','reserve_tracked'),routine('apply_command_pre_reserve(uuid,jsonb)'),routine('get_snapshot_pre_reserve()')] },
+  { file: '202612160023_admin_reset_data.sql', installed: [routine('admin_reset_data(text)')] },
+  { file: '202612200024_release_rest_and_settings.sql', installed: [column('employees','release_status'),column('employees','release_reason'),routine('apply_command_pre_release(uuid,jsonb)'),routine('get_snapshot_pre_release()'),`not (${column('bar_settings','closing_time')})`] },
 ];
 
 function migrationBody(sql, name) {
@@ -73,7 +76,7 @@ function migrationBody(sql, name) {
 }
 
 export async function buildSqlRelease() {
-  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 021.
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 024.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -154,7 +157,8 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-    'Livraison SQL 006 a 021 terminee' as resultat,
+    'Livraison SQL 006 a 024 terminee' as resultat,
+   not exists(select 1 from information_schema.columns where table_schema='public' and table_name='bar_settings' and column_name='closing_time') as heure_cloture_supprimee_ok,
    public.priced_amount(3, 1000, 3) = 1000 as lot_trois_ok,
    public.priced_amount(6, 1000, 3) = 2000 as lot_six_ok,
   public.bottles(10, 2, 24) = 242 as conversion_242_ok,

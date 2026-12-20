@@ -32,7 +32,7 @@ export function applyFeatureCommand(data:Data,c:Command,profile:Profile,uid:()=>
       const p=data.products.find(p=>p.id===c.payload.id);assert(p,'Produit introuvable.');const x={...c.payload,name:c.payload.name.trim()};nat(x.price);nat(x.cost);nat(x.pack,1000);nat(x.threshold);assert(Array.from(x.name).length>=2&&Array.from(x.name).length<=150,'Indiquez un nom de produit de 2 à 150 caractères.');assert(x.price>0&&x.pack>0,'Prix et conditionnement obligatoires.');assert(!data.products.some(q=>q.id!==p.id&&q.name.toLowerCase()===x.name.toLowerCase()),'Ce produit existe déjà.');
       x.priceQuantity ??= p.priceQuantity ?? 1; nat(x.priceQuantity,1000);assert(x.priceQuantity>0,'La quantité du tarif doit être comprise entre 1 et 1 000.');
       assert(x.family==='sobebra'||x.family==='other','Famille invalide.');if(x.family==='sobebra'){nat(x.casePrice||0,1_000_000_000_000);assert((x.casePrice||0)>0,'Prix casier obligatoire.');}
-      Object.assign(p,{...x,stock:p.stock,stockUnit:'bottle',pack:x.family==='other'?1:x.pack,casePrice:x.family==='other'?undefined:x.casePrice});return true;
+      Object.assign(p,{...x,stock:p.stock,reserveStock:p.reserveStock,stockUnit:'bottle',pack:x.family==='other'?1:x.pack,casePrice:x.family==='other'?undefined:x.casePrice});return true;
     }
     case 'inventory.record':{
       const x=c.payload;date(x.date);assert(x.date<=today(),'La date ne peut pas être dans le futur.');assert(x.note.trim().length>=3&&x.lines.length>0&&x.lines.length<=100,'Comptage et motif obligatoires.');assert(new Set(x.lines.map(l=>l.productId)).size===x.lines.length,'Un produit apparaît plusieurs fois.');

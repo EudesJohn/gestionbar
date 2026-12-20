@@ -30,6 +30,7 @@ L'administrateur peut :
 - confier les marchandises au gérant ;
 - consulter les prix d'achat, les marges historiques et le journal d'audit ;
 - modifier les salaires et payer les salaires ;
+- approuver ou refuser les libérations demandées par un gérant ;
 - corriger une remise, un dépôt ou une fiche avec une écriture inverse motivée ;
 - modifier son propre nom dans **Paramètres → Mon compte**.
 
@@ -42,6 +43,7 @@ Le gérant peut :
 - consulter et régulariser les dettes autorisées ;
 - enregistrer les dépôts au promoteur pour son propre compte ;
 - effectuer l'inventaire en valeur de son comptoir ;
+- proposer une embauche et demander la libération d'une serveuse en cours de journée, dans l'attente de l'approbation de l'administrateur ;
 - consulter les rapports et l'historique opérationnel.
 
 Le gérant ne voit pas les prix d'achat, ne crée pas de produit, ne modifie pas les salaires, ne crée pas de compte et ne corrige pas la remise initiale de marchandise.
@@ -71,7 +73,6 @@ Dans **Paramètres → Établissement**, renseignez :
 - **Plafond de dettes par serveuse** : solde maximal cumulé ;
 - **Plafond d'avances** : limite spécifique aux avances sur salaire ;
 - **Retenue maximale du salaire** : pourcentage maximal prélevé lors du paiement ;
-- **Heure de clôture souhaitée** : rappel opérationnel, sans fermeture automatique ;
 - **Ventes à crédit** : autorisées ou désactivées.
 
 Cliquez sur **Enregistrer les paramètres**. Les montants sont des entiers positifs en FCFA.
@@ -80,7 +81,7 @@ Cliquez sur **Enregistrer les paramètres**. Les montants sont des entiers posit
 
 Dans **Paramètres → Comptes & rôles** :
 
-1. cliquez sur **Créer un compte** ;
+1. cliquez sur **Créer un compte** (ou directement sur **Créer un gérant** pour un compte Gérant) ;
 2. saisissez le nom et l'adresse e-mail ;
 3. définissez un mot de passe d'au moins 15 caractères ;
 4. choisissez **Gérant** pour la personne qui saisit les journées ;
@@ -97,9 +98,11 @@ Le nom affiché se modifie uniquement dans **Paramètres → Mon compte → Nom 
 
 Dans **Personnel**, utilisez **Ajouter une serveuse** pour renseigner le nom, le téléphone, la personne de référence, la date de prise de service, le salaire et le jour de repos.
 
-Le gérant peut ajouter une serveuse, mais son salaire est enregistré à zéro tant qu'un administrateur ne l'a pas défini. L'administrateur ouvre ensuite le dossier de la personne et choisit **Modifier le salaire**.
+Le jour de repos est bloquant : au pointage, la serveuse est automatiquement en repos ce jour-là ; aucune absence ni prise de produits ne peut y être enregistrée. Le repos est refusé les autres jours de la semaine. Une fiche déjà validée sur ce jour-là est conservée pour ne jamais rejeter l'historique.
 
-Pour une sortie, ouvrez le dossier, cliquez sur **Terminer le contrat**, indiquez un motif puis confirmez. Les anciennes fiches et les dettes restent consultables. Une serveuse sortie ne peut plus recevoir une nouvelle fiche à une date postérieure à sa sortie.
+Le gérant peut ajouter une serveuse, mais son salaire est enregistré à zéro tant qu'un administrateur ne l'a pas défini. L'embauche proposée par le gérant reste en attente ; l'administrateur l'approuve ou la refuse avec un motif. L'administrateur ouvre ensuite le dossier de la personne et choisit **Modifier le salaire**.
+
+Pour libérer une serveuse en cours de journée (faute grave, mauvaise conduite), ouvrez son dossier, cliquez sur **Libérer en cours de journée**, indiquez le motif et confirmez. Une demande envoyée par un gérant reste en attente : l'administrateur peut l'approuver ou la refuser avec un motif. Une fois approuvée, la serveuse est marquée **Libérée · ne travaille plus** et retirée automatiquement de l'effectif ; les anciennes fiches et les dettes restent conservées. L'administrateur peut aussi libérer directement, sans attente.
 
 ## 5. Catalogue par casier/carton
 
