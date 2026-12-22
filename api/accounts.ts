@@ -1,9 +1,22 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
-import { normalizeUsername, usernameToEmail } from '../src/lib/account-identity';
 
 type Request = IncomingMessage & { body?: unknown };
 const roles = new Set(['admin', 'manager']);
+const LOGIN_EMAIL_DOMAIN = 'gestionbar.app';
+// Kept inline so Vercel bundles this serverless function without importing browser sources.
+function normalizeUsername(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '.')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[._-]+|[._-]+$/g, '');
+}
+function usernameToEmail(username: string): string {
+  return `${normalizeUsername(username)}@${LOGIN_EMAIL_DOMAIN}`;
+}
 
 async function readBody(req: Request): Promise<unknown> {
   if (req.body !== undefined) {
