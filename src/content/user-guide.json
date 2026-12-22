@@ -5,8 +5,8 @@
     "summary": "Retrouvez votre établissement, comprenez vos droits et préparez votre appareil.",
     "roles": "Administrateur et gérant",
     "steps": [
-      "Demandez votre adresse e-mail de connexion et votre mot de passe à l’administrateur. La création des comptes se fait dans Paramètres → Comptes & rôles.",
-      "Saisissez ces identifiants puis choisissez Se connecter. Faites la première connexion avec Internet sur chaque appareil que vous utiliserez.",
+      "Demandez votre nom d’utilisateur et votre mot de passe à l’administrateur (les comptes administrateur utilisent une adresse e-mail). La création des comptes se fait dans Paramètres → Comptes & rôles.",
+      "Saisissez ces identifiants puis choisissez Se connecter. Un gérant créé avec un mot de passe temporaire doit d’abord choisir son propre mot de passe avant d’entrer. Faites la première connexion avec Internet sur chaque appareil que vous utiliserez.",
       "Sur ordinateur, utilisez le menu de gauche. Sur téléphone, ouvrez le menu en haut à gauche. Le nom de la page apparaît dans la barre du haut.",
       "L’administrateur prépare le personnel, les prix et le stock avant les premières ventes. Le gérant peut proposer une embauche, mais seule l’approbation de l’administrateur l’ajoute à l’effectif.",
       "Touchez une petite ampoule près d’un bouton, d’un champ ou d’un indicateur pour lire son explication. L’aide n’exécute jamais l’action du bouton.",
@@ -15,7 +15,7 @@
     ],
     "checks": [
       "Un compte Gérant ne peut pas modifier le salaire de base, gérer le catalogue, valider une punition ou payer un salaire.",
-      "Si un accès est en attente, demandez à l’administrateur de vérifier le rôle. Si le mot de passe est refusé, vérifiez l’adresse exacte et les majuscules du mot de passe."
+      "Si un accès est en attente, demandez à l’administrateur de vérifier le rôle. Si le mot de passe est refusé, vérifiez le nom d’utilisateur exact (les majuscules et accents sont ignorés) ou l’adresse e-mail, puis les majuscules du mot de passe."
     ],
     "example": "Parcours de départ : Personnel → Catalogue produits → Stock & inventaire → Compte du gérant → Fiche du jour."
   },
@@ -285,7 +285,7 @@
       "Dans Paramètres → Établissement, renseignez le nom du bar et la localisation. Ils apparaissent dans les fiches et rapports.",
       "Réglez les seuils d’alerte, plafonds de dettes et d’avances, pourcentage maximal des retenues, délai global de paiement et autorisation des ventes à crédit.",
       "Choisissez Enregistrer les paramètres. Les périodes de salaire déjà ouvertes gardent leurs références.",
-      "Dans Comptes & rôles, choisissez Créer un compte et renseignez un nom, une adresse e-mail, un mot de passe d’au moins 15 caractères et un rôle. Pour créer un gérant, le bouton Créer un gérant ouvre directement le formulaire avec le rôle Gérant. Communiquez les identifiants directement à la personne.",
+      "Dans Comptes & rôles, le bouton Créer un gérant ouvre le formulaire du rôle Gérant : saisissez seulement un nom d’utilisateur et un mot de passe temporaire d’au moins 15 caractères. À sa première connexion, le gérant devra lui-même remplacer ce mot de passe par un mot de passe personnel. Pour créer un administrateur, choisissez Créer un compte puis le rôle Administrateur, avec un nom, une adresse e-mail et un mot de passe d’au moins 15 caractères. Communiquez les identifiants directement à la personne.",
       "Pour modifier les droits d’une autre personne, sélectionnez Gérant, Administrateur ou Sans accès / suspendu puis confirmez. Vous ne pouvez pas suspendre votre propre compte depuis cette liste.",
       "Dans Mon compte, modifiez votre nom affiché, votre e-mail ou votre mot de passe. Les changements d’identifiants demandent le mot de passe actuel et une connexion Internet.",
       "Dans Journal d’activité, consultez la date, l’auteur, l’action et le détail des opérations. L’historique est consultable sans modification depuis cet écran."
@@ -293,7 +293,8 @@
     "checks": [
       "Les délais de paiement et retenues doivent correspondre au contrat de travail et aux règles applicables.",
       "Synchronisez les opérations de tous vos appareils avant un changement de mot de passe. Les sessions existantes sont ensuite fermées.",
-      "Un changement d’e-mail devient effectif après validation des liens de confirmation reçus."
+      "Un changement d’e-mail devient effectif après validation des liens de confirmation reçus.",
+      "Le nom d’utilisateur du gérant est reconnu à la connexion sans tenir compte des majuscules ni des accents."
     ],
     "example": "Retenue maximale de 50 % sur une base de 30 000 FCFA : au plus 15 000 FCFA de dettes sont retenus sur la période ; le reste demeure ouvert."
   },
@@ -315,7 +316,7 @@
     "checks": [
       "Ne videz pas les données du navigateur et ne désinstallez pas l’application tant que des opérations attendent la synchronisation.",
       "Les soldes et documents avec opérations en attente sont provisoires. Les droits et calculs sont revérifiés par le serveur lors de l’envoi.",
-      "La création de comptes et les changements d’identifiants nécessitent Internet."
+      "La création de comptes, le changement du mot de passe temporaire à la première connexion et les changements d’identifiants nécessitent Internet."
     ],
     "example": "Trois fiches saisies pendant une coupure restent sur le téléphone. Au retour du réseau, attendez que l’indication des opérations en attente disparaisse avant de changer d’appareil."
   }

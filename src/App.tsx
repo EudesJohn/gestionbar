@@ -20,6 +20,7 @@ import { useResolutionRequest } from './components/ActionFeedback';
 import type { ResolutionTarget } from './lib/action-feedback';
 import { busyProblem } from './lib/action-feedback';
 import { ResolutionWorkspace } from './components/ResolutionWorkspace';
+import { FirstLoginPassword } from './components/FirstLoginPassword';
 
 const navigation = [
   { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
@@ -36,7 +37,7 @@ const navigation = [
 ] as const;
 const roles = { admin: 'Administrateur', manager: 'Gérant', pending: 'Accès en attente' };
 export function App() {
-  const store = useStore(); const { data, profile, demo, loading, error, online, pending, needsAuthentication } = store;
+  const store = useStore(); const { data, profile, demo, loading, error, online, pending, needsAuthentication, passwordChangeRequired } = store;
   const [page, setPage] = useState<Page>('dashboard'); const [date, setDate] = useState(today);
   const [selectedManagerId, setSelectedManagerId] = useState('');
   const [quantityView, setQuantityView] = useState<QuantityView>({ period: 'day' });
@@ -83,6 +84,7 @@ export function App() {
   useEffect(()=>{const id=new URLSearchParams(window.location.search).get('bulletin');if(!id||openedBulletin.current===id||!profile)return;const slip=[...(data.payslips||[]),...(data.payslipArchives||[])].find(s=>s.id===id);if(slip){openedBulletin.current=id;setPage('payroll');setModal({type:'payroll',id:slip.snapshot.employee.id,month:slip.snapshot.period.month,slip:id});}},[data.payslips,data.payslipArchives,profile]);
   const updateNotice = needRefresh ? <div className="update-banner" role="status">Une nouvelle version est disponible.<Button onClick={() => void updateServiceWorker(true)}>Mettre à jour</Button></div> : null;
   if (loading) return <><div className="loading-screen"><span className="brand-icon"><Wine size={30} /></span><h1>Comptoir<span>.</span></h1><p>Votre bar prend place…</p><span className="loader" /></div>{updateNotice}</>;
+  if (passwordChangeRequired) return <><FirstLoginPassword />{updateNotice}</>;
   if (!profile || !['admin', 'manager'].includes(profile.role)) return <HelpScope value="start"><Login error={error} />{updateNotice}{help && <UserManual initialSection={manualSection} close={() => setHelp(false)} />}{reconnecting && <Reconnect close={() => setReconnecting(false)} />}</HelpScope>;
   const currentLabel = page === 'settings' ? 'Paramètres' : navigation.find(n => n.id === page)?.label;
   const managers = [profile, ...store.profiles.filter(account => account.id !== profile.id)].filter(account => account.role === 'manager' || (account.id === profile.id && account.role === 'admin' && data.connectedManagerVersion === 1));
@@ -129,29 +131,30 @@ export function App() {
 }
 function ArrowIcon() { return <ChevronRight size={14} />; }
 function Login({ error: initialError }: { error: string }) {
-  const { signIn, signOut, sync, online } = useStore(); const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const { signIn, signOut, sync, online, authNotice } = useStore(); const [identifier, setIdentifier] = useState(''); const [password, setPassword] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   return <div className="login-page">
     <div className="login-aside"><span className="brand-icon"><Wine size={36} /></span><h1>Votre bar.<br />Votre équipe.<br /><span>L’esprit tranquille.</span></h1><p>À Pobè comme à Cotonou, gardez le fil de votre activité avec Comptoir.</p><span className="login-footer">COMPTOIR · LA GESTION, AU CLAIR.</span></div>
-    <div className="login-content"><form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try { await signIn(email, password); } catch (err) { setError((err as Error).message); } finally { setBusy(false); } }}>
+    <div className="login-content"><form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try { await signIn(identifier, password); } catch (err) { setError((err as Error).message); } finally { setBusy(false); } }}>
       <Badge>Votre espace de gestion</Badge><h2>Heureux de vous retrouver.</h2><p>Connectez-vous pour suivre votre établissement.</p>
-      <Field label="Adresse e-mail"><Input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required placeholder="vous@exemple.com" /></Field>
+      <Field label="Nom d’utilisateur ou adresse e-mail"><Input type="text" autoComplete="username" value={identifier} onChange={e => setIdentifier(e.target.value)} required placeholder="Ex. robert ou vous@exemple.com" /></Field>
       <Field label="Mot de passe"><Input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Votre mot de passe" /></Field>
+      {authNotice && <div className="success-box" role="status">{authNotice}</div>}
       <ErrorMessage error={error || initialError} />
       <Button type="submit" disabled={busy}>{busy ? 'Ouverture…' : online ? 'Se connecter' : 'Déverrouiller hors connexion'}<ChevronRight size={16} /></Button>
-      {online && <Button type="button" variant="secondary" blocked={busy ? busyProblem : (!email || !password) && { title: 'Identifiants manquants', reason: 'Votre adresse e-mail et votre mot de passe sont nécessaires pour ouvrir les données locales.', steps: ['Complétez les deux champs de connexion avec les identifiants de la dernière connexion en ligne sur cet appareil.'] }} onClick={async () => { setBusy(true); setError(''); try { await signIn(email, password, true); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Ouvrir les données locales</Button>}
+      {online && <Button type="button" variant="secondary" blocked={busy ? busyProblem : (!identifier || !password) && { title: 'Identifiants manquants', reason: 'Votre nom d’utilisateur (ou adresse e-mail) et votre mot de passe sont nécessaires pour ouvrir les données locales.', steps: ['Complétez les deux champs de connexion avec les identifiants de la dernière connexion en ligne sur cet appareil.'] }} onClick={async () => { setBusy(true); setError(''); try { await signIn(identifier, password, true); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Ouvrir les données locales</Button>}
       {initialError && <><Button type="button" variant="secondary" disabled={busy} onClick={() => void sync()}>Vérifier mon accès</Button><Button type="button" variant="ghost" disabled={busy} onClick={async () => { try { await signOut(); setError(''); } catch (e) { setError((e as Error).message); } }}>Changer de compte</Button></>}
-      <p className="login-help">Votre compte est créé par l’administrateur. Après une première connexion en ligne sur cet appareil, votre mot de passe permet aussi d’ouvrir vos données sans Internet, pendant 30 jours.</p>
+      <p className="login-help">Votre compte est créé par l’administrateur. Le gérant reçoit un nom d’utilisateur et un mot de passe temporaire, qu’il remplace lui-même à sa première connexion. Après une première connexion en ligne sur cet appareil, votre mot de passe permet aussi d’ouvrir vos données sans Internet, pendant 30 jours.</p>
       <Button type="button" variant="ghost" icon={BookOpen} onClick={() => window.dispatchEvent(new CustomEvent('comptoir:manual', { detail: { section: 'start' } }))}>Manuel d’utilisation</Button>
     </form></div>
   </div>;
 }
 function Reconnect({ close }: { close: () => void }) {
   const { signIn } = useStore();
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
+  const [identifier, setIdentifier] = useState(''); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   return <Modal title="Se reconnecter pour synchroniser" description="Vos opérations locales sont conservées pendant la reconnexion." onClose={() => !busy && close()}>
-    <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try { await signIn(email, password); close(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>
-      <div className="modal-body"><Field label="Adresse e-mail"><Input type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" required /></Field><Field label="Mot de passe"><Input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></Field><ErrorMessage error={error} /></div>
+    <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try { await signIn(identifier, password); close(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>
+      <div className="modal-body"><Field label="Nom d’utilisateur ou adresse e-mail"><Input type="text" value={identifier} onChange={e => setIdentifier(e.target.value)} autoComplete="username" required /></Field><Field label="Mot de passe"><Input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></Field><ErrorMessage error={error} /></div>
       <div className="form-footer"><Button type="button" variant="secondary" disabled={busy} onClick={close}>Plus tard</Button><Button type="submit" disabled={busy}>{busy ? 'Connexion…' : 'Se connecter'}</Button></div>
     </form>
   </Modal>;

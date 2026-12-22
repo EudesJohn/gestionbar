@@ -80,7 +80,7 @@ function backend(modern = false, { withoutManager = false, direct = false }: { w
   };
 }
 async function signIn(page: Page, actor = admin, local = false) {
-  await page.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(actor));
+  await page.getByLabel('Nom d’utilisateur ou adresse e-mail', { exact: true }).fill(emailFor(actor));
   await page.getByLabel('Mot de passe', { exact: true }).fill(password);
   await page.getByRole('button', { name: local ? /^(Déverrouiller hors connexion|Ouvrir les données locales)$/ : 'Se connecter', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Bonjour,/ })).toBeVisible();
@@ -113,12 +113,14 @@ test('an administrator creates and selects the first manager from the empty mana
   const created: Profile = { id: '10000000-0000-4000-8000-000000000003', name: 'Premier Gérant', role: 'manager' };
   await context.route('**/api/accounts', async route => {
     const body = route.request().postDataJSON();
-    expect(body).toMatchObject({ name: created.name, role: 'manager' });
+    expect(body).toMatchObject({ username: created.name, role: 'manager' });
+    expect(body).not.toHaveProperty('name');
+    expect(body).not.toHaveProperty('email');
     expect(route.request().headers().authorization).toMatch(/^Bearer /);
     attempts++;
-    if (attempts === 1) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Cette adresse est déjà utilisée.' }) });
+    if (attempts === 1) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Ce nom d’utilisateur est déjà utilisé.' }) });
     server.addProfile(created);
-    return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ...created, email: body.email }) });
+    return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ...created, username: body.username, mustChangePassword: true }) });
   });
   await page.goto('/'); await signIn(page); await ready(page);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -133,13 +135,12 @@ test('an administrator creates and selects the first manager from the empty mana
   form = page.getByRole('dialog', { name: 'Créer un gérant', exact: true });
   await expect(form.getByLabel('Rôle', { exact: true })).toHaveValue('manager');
   await expect(form.getByLabel('Rôle', { exact: true })).toBeDisabled();
-  await form.getByLabel('Nom de l’utilisateur', { exact: true }).fill(created.name);
-  await form.getByLabel('Adresse e-mail de connexion', { exact: true }).fill('first-manager@test.example');
-  await form.getByLabel('Mot de passe', { exact: true }).fill('manager-creation-test-only');
+  await expect(form.getByLabel('Adresse e-mail de connexion', { exact: true })).toHaveCount(0);
+  await form.getByLabel('Nom d’utilisateur', { exact: true }).fill(created.name);
+  await form.getByLabel('Mot de passe temporaire', { exact: true }).fill('manager-creation-test-only');
   await form.getByRole('button', { name: 'Créer le gérant', exact: true }).click();
-  await expect(form.getByRole('alert')).toContainText('adresse est déjà utilisée');
+  await expect(form.getByRole('alert')).toContainText('nom d’utilisateur est déjà utilisé');
   await expect(form).toBeVisible();
-  await form.getByLabel('Adresse e-mail de connexion', { exact: true }).fill('first-manager-new@test.example');
   await form.getByRole('button', { name: 'Créer le gérant', exact: true }).click();
   await expect(form).not.toBeVisible();
   await expect(page.getByLabel('Compte à consulter', { exact: true })).toHaveValue(created.id);
@@ -151,6 +152,54 @@ test('an administrator creates and selects the first manager from the empty mana
   await page.getByRole('navigation').getByRole('button', { name: 'Compte du gérant', exact: true }).click();
   await expect(page.getByLabel('Compte à consulter', { exact: true })).toHaveValue(created.id);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('a manager signs in with a username and must replace the temporary password on first login', async ({ page, context }) => {
+  const temporaryPassword = 'temporary-manager-password';
+  const personalPassword = 'personal-manager-password-2026';
+  const server = backend(true);
+  await server.attach(context, manager);
+  let password = temporaryPassword;
+  let mustChange = true;
+  const authUser = () => ({
+    id: manager.id, email: 'gerant.test@gestionbar.app', aud: 'authenticated', role: 'authenticated',
+    app_metadata: {}, user_metadata: { name: manager.name, username: manager.name, must_change_password: mustChange },
+    created_at: new Date().toISOString(),
+  });
+  await context.route('https://offline-test.supabase.co/auth/v1/token**', async route => {
+    const credentials = route.request().postDataJSON();
+    if (credentials.email !== 'gerant.test@gestionbar.app' || credentials.password !== password) {
+      return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'invalid_grant', error_description: 'Invalid login credentials' }) });
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const token = `${btoa('{}')}.${btoa(JSON.stringify({ sub: manager.id, exp: now + 3600, amr: [{ method: 'password', timestamp: now }] }))}.signature`;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ access_token: token, refresh_token: 'synthetic-refresh-token', token_type: 'bearer', expires_in: 3600, user: authUser() }) });
+  });
+  await context.route('https://offline-test.supabase.co/auth/v1/user', async route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      expect(body.data?.must_change_password).toBe(false);
+      expect(body.password).toBe(personalPassword);
+      mustChange = false; password = body.password;
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(authUser()) });
+  });
+  await page.goto('/');
+  await page.getByLabel('Nom d’utilisateur ou adresse e-mail', { exact: true }).fill('Gérant Test');
+  await page.getByLabel('Mot de passe', { exact: true }).fill(temporaryPassword);
+  await page.getByRole('button', { name: 'Se connecter', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Choisissez votre mot de passe.' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Choisissez votre mot de passe.' })).toBeVisible();
+  await page.getByLabel('Nouveau mot de passe', { exact: true }).fill(personalPassword);
+  await page.getByLabel('Confirmer le nouveau mot de passe', { exact: true }).fill(personalPassword);
+  await page.getByRole('button', { name: 'Enregistrer mon mot de passe', exact: true }).click();
+  await expect(page.getByText('Mot de passe modifié. Connectez-vous maintenant avec votre nouveau mot de passe.')).toBeVisible();
+  await page.getByLabel('Nom d’utilisateur ou adresse e-mail', { exact: true }).fill('gerant test');
+  await page.getByLabel('Mot de passe', { exact: true }).fill(personalPassword);
+  await page.getByRole('button', { name: 'Se connecter', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /Bonjour,/ })).toBeVisible();
+  expect(mustChange).toBe(false);
 });
 
 test('a manager cannot open account creation from their account page', async ({ page, context }) => {
@@ -185,7 +234,7 @@ test('direct server receipt and family split survive offline reopening and synch
   await context.setOffline(false);
   await reopened.getByRole('button', { name: 'Se reconnecter', exact: true }).click();
   const login = reopened.getByRole('dialog');
-  await login.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(admin));
+  await login.getByLabel('Nom d’utilisateur ou adresse e-mail', { exact: true }).fill(emailFor(admin));
   await login.getByLabel('Mot de passe', { exact: true }).fill(password);
   await login.getByRole('button', { name: 'Se connecter', exact: true }).click();
   await expect(reopened.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0, { timeout: 15000 });
@@ -223,7 +272,7 @@ test('works after closing and reopening offline, then synchronizes a dependent r
   await context.setOffline(false);
   await reopened.getByRole('button', { name: 'Se reconnecter', exact: true }).click();
   const dialog = reopened.getByRole('dialog');
-  await dialog.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(admin)); await dialog.getByLabel('Mot de passe', { exact: true }).fill(password);
+  await dialog.getByLabel('Nom d’utilisateur ou adresse e-mail', { exact: true }).fill(emailFor(admin)); await dialog.getByLabel('Mot de passe', { exact: true }).fill(password);
   await dialog.getByRole('button', { name: 'Se connecter', exact: true }).click();
   await expect(reopened.locator('.status-banner').filter({ hasText: 'opération(s) en attente' })).toHaveCount(0, { timeout: 15000 });
   expect(server.receipts.size).toBe(4); expect(server.data.sheets).toHaveLength(1);
@@ -239,7 +288,7 @@ test('new bottle inventories and a fine repayment survive offline reopening and 
  await page.getByRole('navigation').getByRole('button',{name:'Punitions',exact:true}).click();await page.getByRole('button', { name: 'Proposer une punition', exact: true }).click();dialog=page.getByRole('dialog');await dialog.getByLabel('Type',{exact:true}).selectOption('fine');await dialog.getByLabel('Amende (FCFA)', { exact: true }).fill('2000');await dialog.getByLabel('Motif',{exact:true}).fill('Retard au service test');await dialog.getByRole('button', { name: 'Enregistrer la proposition', exact: true }).click();await expect(dialog).not.toBeVisible();
  await page.getByRole('row').filter({hasText:'Retard au service test'}).getByRole('button',{name:'Valider',exact:true}).click();
  await page.getByRole('navigation').getByRole('button', { name: 'Dettes & manquants', exact: true }).click();await page.getByRole('row').filter({hasText:'Retard au service test'}).getByRole('button', { name: 'Régulariser', exact: true }).click();await page.getByLabel('Montant remboursé (FCFA)', { exact: true }).fill('500');await page.getByRole('button', { name: 'Confirmer le remboursement', exact: true }).click();await expect(page.getByRole('dialog')).not.toBeVisible();
- await page.close();const reopened=await context.newPage();await reopened.goto('/');await signIn(reopened,admin,true);await expect(reopened.locator('.status-banner').filter({hasText:'5 opération(s)'})).toBeVisible();await context.setOffline(false);await reopened.getByRole('button',{name:'Se reconnecter',exact:true}).click();dialog=reopened.getByRole('dialog');await dialog.getByLabel('Adresse e-mail', { exact: true }).fill(emailFor(admin));await dialog.getByLabel('Mot de passe', { exact: true }).fill(password);await dialog.getByRole('button',{name:'Se connecter',exact:true}).click();
+ await page.close();const reopened=await context.newPage();await reopened.goto('/');await signIn(reopened,admin,true);await expect(reopened.locator('.status-banner').filter({hasText:'5 opération(s)'})).toBeVisible();await context.setOffline(false);await reopened.getByRole('button',{name:'Se reconnecter',exact:true}).click();dialog=reopened.getByRole('dialog');await dialog.getByLabel('Nom d’utilisateur ou adresse e-mail', { exact: true }).fill(emailFor(admin));await dialog.getByLabel('Mot de passe', { exact: true }).fill(password);await dialog.getByRole('button',{name:'Se connecter',exact:true}).click();
  await expect(reopened.locator('.status-banner').filter({hasText:'opération(s) en attente'})).toHaveCount(0,{timeout:15000});expect(server.data.products[0].stock).toBe(200);expect(server.data.inventories?.[0].lines[0].sold).toBe(88);expect(server.data.debts[0].balance).toBe(1500);expect(server.receipts.size).toBe(5);
 });
 

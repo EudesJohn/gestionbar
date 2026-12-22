@@ -5,6 +5,7 @@ import { createDemoData, emptyData,upgradeDemoData } from './lib/seed';
 import { allowed, applyCommand } from './lib/domain';
 import { applyLocalCommand, projectPending, referenceForDebt, resolveCommand } from './lib/offline';
 import { uid } from './lib/format';
+import { loginEmail } from './lib/account-identity';
 import { IDLE_TIMEOUT_MS, SESSION_LIMIT_MS, safeError, sessionDeadline } from './lib/security';
 import { addQueue, clearSnapshot, commitSnapshot, deleteQueue, hasOfflineAccess, isVaultUnlocked, listQueue, lockVault, readSnapshot, saveQueuedCommand, saveSnapshot, unlockOfflineVault, unlockVault, updateQueue } from './lib/private-storage';
 import type { Snapshot } from './lib/private-storage';
@@ -16,7 +17,8 @@ interface Store {
   data: Data; profile: Profile | null; profiles: Profile[]; loading: boolean; busy: boolean;
   online: boolean; demo: boolean; pending: QueuedCommand[]; error: string; needsAuthentication: boolean;
   execute: (c: Command) => Promise<'saved' | 'queued'>; sync: () => Promise<void>; discard: (id: string) => Promise<void>; retry: (id: string) => Promise<void>;
-  signIn: (email: string, password: string, local?: boolean) => Promise<void>; signOut: () => Promise<void>;
+  signIn: (identifier: string, password: string, local?: boolean) => Promise<void>; signOut: () => Promise<void>;
+  passwordChangeRequired: boolean; authNotice: string; changeInitialPassword: (password: string) => Promise<void>;
 }
 const Context = createContext<Store | null>(null);
 const activityKey = (id: string) => `comptoir-activity-${id}`;
@@ -39,6 +41,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<QueuedCommand[]>([]);
   const [error, setError] = useState('');
   const [needsAuthentication, setNeedsAuthentication] = useState(false);
+  const [passwordChangeRequired, setPasswordChangeRequired] = useState(false);
+  const [authNotice, setAuthNotice] = useState('');
   const stateRef = useRef({ data, profile });
   const base = useRef<Snapshot | undefined>(undefined);
   const lock = useRef(false); const owner = useRef(''); const generation = useRef(0);
@@ -65,7 +69,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!supabase || changingAuth.current) return;
     changingAuth.current = true;
     const who = owner.current;
-    owner.current = ''; generation.current++; clearView(); setError(''); setAuthentication(false);
+    owner.current = ''; generation.current++; clearView(); setError(''); setAuthentication(false); setPasswordChangeRequired(false);
     sessionStorage.removeItem(ownerKey); sessionStorage.removeItem(unlockKey);
     if (who) { sessionStorage.removeItem(activityKey(who)); await lockVault(who, { preserveSnapshot: true }); }
     try {
@@ -198,7 +202,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const project = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0];
         localStorage.removeItem(`sb-${project}-auth-token`);
         const who = sessionStorage.getItem(ownerKey) || '';
-        if (!who || !isVaultUnlocked(who)) return;
+        if (!who || !isVaultUnlocked(who)) {
+          const { data: current } = await supabase.auth.getSession();
+          if (!disposed && current.session?.user.user_metadata?.must_change_password === true) setPasswordChangeRequired(true);
+          return;
+        }
         const last = Number(sessionStorage.getItem(activityKey(who)) || 0);
         const unlocked = Number(sessionStorage.getItem(unlockKey) || 0);
         if (Date.now() - last >= IDLE_TIMEOUT_MS || Date.now() - unlocked >= SESSION_LIMIT_MS) {
@@ -322,15 +330,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return (await listQueue(who)).some(q => q.id === item.id) ? 'queued' : 'saved';
   });
 
-  const signIn = async (email: string, password: string, local = false) => {
+  const signIn = async (identifier: string, password: string, local = false) => {
     if (!supabase) return;
     if (lock.current || changingAuth.current) throw new Error('Une opération est en cours. Veuillez patienter.');
     changingAuth.current = true;
     try {
-      setAuthentication(false);
+      setAuthentication(false); setAuthNotice('');
+      const email = loginEmail(identifier);
       if (local || !navigator.onLine) { const cached = await unlockOfflineVault(email, password); await activate(cached, false); return; }
       const { data: login, error: loginError } = await supabase.auth.signInWithPassword({ email, password });
       if (loginError || !login.user || !login.session) throw new Error('Connexion impossible. Vérifiez vos identifiants ou ouvrez les données locales si Internet est indisponible.');
+      if (login.user.user_metadata?.must_change_password === true) {
+        owner.current = ''; generation.current++; clearView();
+        sessionStorage.removeItem(ownerKey); sessionStorage.removeItem(unlockKey);
+        setPasswordChangeRequired(true); setLoading(false);
+        return;
+      }
       await unlockVault(login.user.id, password);
       let remote: Snapshot;
       try { remote = await readRemote(); }
@@ -355,6 +370,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally { changingAuth.current = false; if (authenticated.current) void sync(); }
   };
 
+  const changeInitialPassword = useCallback(async (password: string) => {
+    if (!supabase) return;
+    const { error: updateError } = await supabase.auth.updateUser({ password, data: { must_change_password: false } });
+    if (updateError) {
+      const detail = updateError.message.toLowerCase();
+      if (/same|different|identical/.test(detail)) throw new Error('Choisissez un mot de passe différent du mot de passe temporaire.');
+      if (/weak|length|password/.test(detail)) throw new Error('Le nouveau mot de passe n’a pas été accepté. Utilisez au moins 15 caractères, différents du mot de passe temporaire.');
+      throw new Error('Le changement de mot de passe a échoué. Vérifiez votre connexion et réessayez.');
+    }
+    try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* The password change already revoked server sessions. */ }
+    const project = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0];
+    sessionStorage.removeItem(`sb-${project}-auth-token`);
+    setPasswordChangeRequired(false);
+    setAuthNotice('Mot de passe modifié. Connectez-vous maintenant avec votre nouveau mot de passe.');
+  }, []);
+
   const discard = async (id: string) => exclusive(async () => {
     const who = owner.current; const list = await listQueue(who); const row = list.find(q => q.id === id);
     if (!row || !base.current) return;
@@ -374,6 +405,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await synchronize();
   });
 
-  return <Context.Provider value={{ data, profile, profiles, loading, busy, online, demo: !supabase, pending, error, needsAuthentication, execute, sync, discard, retry, signIn, signOut }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ data, profile, profiles, loading, busy, online, demo: !supabase, pending, error, needsAuthentication, execute, sync, discard, retry, signIn, signOut, passwordChangeRequired, authNotice, changeInitialPassword }}>{children}</Context.Provider>;
 }
 export function useStore() { const store = useContext(Context); if (!store) throw new Error('StoreProvider manquant'); return store; }

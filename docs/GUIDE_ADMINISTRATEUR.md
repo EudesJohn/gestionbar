@@ -57,8 +57,8 @@ Un compte nouvellement créé ou suspendu reste sans accès jusqu'à l'attributi
 ### 3.1 Ouvrir l'application
 
 1. Ouvrez l'adresse du site dans un navigateur récent.
-2. Saisissez l'adresse e-mail et le mot de passe fournis par l'administrateur du projet.
-3. Connectez-vous avec vos identifiants personnels.
+2. Saisissez le nom d'utilisateur et le mot de passe fournis par l'administrateur du projet (un compte administrateur utilise son adresse e-mail).
+3. Connectez-vous avec vos identifiants personnels. À sa première connexion, un gérant créé avec un mot de passe temporaire doit d'abord choisir son propre mot de passe.
 4. Utilisez un mot de passe personnel long et ne le partagez pas.
 
 Si l’application se verrouille, reconnectez-vous avec vos identifiants personnels.
@@ -81,12 +81,12 @@ Cliquez sur **Enregistrer les paramètres**. Les montants sont des entiers posit
 
 Dans **Paramètres → Comptes & rôles** :
 
-1. cliquez sur **Créer un compte** (ou directement sur **Créer un gérant** pour un compte Gérant) ;
-2. saisissez le nom et l'adresse e-mail ;
-3. définissez un mot de passe d'au moins 15 caractères ;
-4. choisissez **Gérant** pour la personne qui saisit les journées ;
-5. communiquez les identifiants directement à la personne ;
-6. demandez-lui de choisir un mot de passe personnel qu’il ne réutilise pas ailleurs.
+1. pour un compte Gérant, cliquez sur **Créer un gérant** (ou sur **Créer un compte** puis choisissez **Gérant**) ;
+2. saisissez le nom d'utilisateur et un mot de passe temporaire d'au moins 15 caractères ;
+3. communiquez ces deux éléments directement au gérant : à sa première connexion, l'application l'oblige à choisir lui-même un nouveau mot de passe personnel avant d'accéder aux données ;
+4. pour un compte Administrateur, cliquez sur **Créer un compte**, choisissez **Administrateur**, puis renseignez le nom, l'adresse e-mail et un mot de passe d'au moins 15 caractères.
+
+Le nom d'utilisateur du gérant est reconnu à la connexion sans tenir compte des majuscules ni des accents.
 
 Pour suspendre un compte, choisissez **Sans accès / suspendu** dans la liste de rôles et confirmez.
 
@@ -267,7 +267,7 @@ Les exports PDF et Excel distinguent : marchandise prise, ventes déclarées, ca
 
 Après une première connexion avec Internet sur chaque appareil, le personnel, les produits, l’approvisionnement, les inventaires, les remises au gérant, les fiches, les remboursements, les dépôts, les salaires et les clôtures peuvent être enregistrés sans Internet selon les droits du compte. Les opérations restent chiffrées dans le navigateur. Les totaux et les stocks incluent les opérations locales applicables ; une bannière indique ce qui attend encore la confirmation du serveur.
 
-Vous pouvez fermer puis rouvrir l’application hors connexion et la déverrouiller avec votre e-mail et votre mot de passe habituels. Renouvelez votre connexion en ligne lorsque l’application le demande. Installez l’application sur l’écran d’accueil et ouvrez-la une première fois en ligne pour préparer son utilisation sans réseau.
+Vous pouvez fermer puis rouvrir l’application hors connexion et la déverrouiller avec votre nom d’utilisateur (ou votre adresse e-mail pour un administrateur) et votre mot de passe habituels. Renouvelez votre connexion en ligne lorsque l’application le demande. Installez l’application sur l’écran d’accueil et ouvrez-la une première fois en ligne pour préparer son utilisation sans réseau.
 
 Plusieurs personnes peuvent travailler simultanément avec leurs comptes. Les appareils connectés reçoivent automatiquement les modifications de l’équipe. Pendant une coupure, les nouvelles opérations restent uniquement sur l’appareil qui les a saisies.
 

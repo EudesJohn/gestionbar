@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
+import { normalizeUsername, usernameToEmail } from '../src/lib/account-identity';
 
 type Request = IncomingMessage & { body?: unknown };
 const roles = new Set(['admin', 'manager']);
@@ -56,21 +57,37 @@ export default async function handler(req: Request, res: ServerResponse) {
     let body: unknown;
     try { body = await readBody(req); } catch { return reply(400, { error: 'La demande est invalide.' }); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(400, { error: 'La demande est invalide.' });
-    const { name, email, password, role } = body as Record<string, unknown>;
-    if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 150) return reply(422, { error: 'Indiquez un nom de 2 à 150 caractères.' });
-    if (typeof email !== 'string' || email.trim().length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return reply(422, { error: 'Indiquez une adresse e-mail valide.' });
-    if (typeof password !== 'string' || password.length < 15 || Buffer.byteLength(password, 'utf8') > 72) return reply(422, { error: 'Utilisez au moins 15 caractères, dans la limite de 72 octets.' });
+    const { name, username, email, password, role } = body as Record<string, unknown>;
     if (typeof role !== 'string' || !roles.has(role)) return reply(422, { error: 'Choisissez un rôle valide.' });
+    if (typeof password !== 'string' || password.length < 15 || Buffer.byteLength(password, 'utf8') > 72) return reply(422, { error: 'Utilisez au moins 15 caractères, dans la limite de 72 octets.' });
 
-    const normalizedEmail = email.trim().toLowerCase();
+    let accountName: string;
+    let normalizedEmail: string;
+    let metadata: Record<string, string | boolean>;
+    if (role === 'manager') {
+      if (typeof username !== 'string' || username.includes('@') || /[\u0000-\u001f\u007f]/u.test(username)) return reply(422, { error: 'Indiquez un nom d’utilisateur valide, sans le signe @.' });
+      accountName = username.trim().replace(/\s+/gu, ' ');
+      if (Array.from(accountName).length < 2 || Array.from(accountName).length > 150) return reply(422, { error: 'Indiquez un nom d’utilisateur de 2 à 150 caractères.' });
+      const localPart = normalizeUsername(accountName);
+      if (localPart.length < 2 || localPart.length > 64) return reply(422, { error: 'Le nom d’utilisateur doit contenir au moins 2 lettres ou chiffres.' });
+      normalizedEmail = usernameToEmail(accountName);
+      metadata = { name: accountName, username: accountName, must_change_password: true };
+    } else {
+      if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 150) return reply(422, { error: 'Indiquez un nom de 2 à 150 caractères.' });
+      if (typeof email !== 'string' || email.trim().length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return reply(422, { error: 'Indiquez une adresse e-mail valide.' });
+      accountName = name.trim();
+      normalizedEmail = email.trim().toLowerCase();
+      metadata = { name: accountName };
+    }
+
     const { data: permitted, error: securityError } = await userClient.rpc('authorize_account_creation');
     if (securityError) return reply(403, { error: 'Une session active est nécessaire. Reconnectez-vous ou contactez l’administrateur.' });
     if (permitted !== true) { res.setHeader('Retry-After', '600'); return reply(429, { error: 'Trop de créations de comptes. Patientez quelques minutes.' }); }
     const { data: created, error: createError } = await serverClient.auth.admin.createUser({
-      email: normalizedEmail, password, email_confirm: true, user_metadata: { name: name.trim() },
+      email: normalizedEmail, password, email_confirm: true, user_metadata: metadata,
     });
     if (createError || !created.user) {
-      if (createError?.code === 'email_exists' || createError?.code === 'user_already_exists') return reply(409, { error: 'Cette adresse est déjà utilisée. Consultez les comptes existants.' });
+      if (createError?.code === 'email_exists' || createError?.code === 'user_already_exists') return reply(409, role === 'manager' ? { error: 'Ce nom d’utilisateur est déjà utilisé. Consultez les comptes existants.' } : { error: 'Cette adresse est déjà utilisée. Consultez les comptes existants.' });
       if (createError?.code === 'weak_password') return reply(422, { error: 'Choisissez un mot de passe plus fort.' });
       if (createError?.status === 429) return reply(429, { error: 'Trop de demandes. Réessayez dans quelques instants.' });
       return reply(502, { error: 'La création du compte a échoué. Réessayez dans quelques instants.' });
@@ -86,7 +103,9 @@ export default async function handler(req: Request, res: ServerResponse) {
       created: true, id: created.user.id,
       error: 'Le compte a été créé sans accès actif. Attribuez son rôle dans la liste des comptes.',
     });
-    return reply(201, { id: created.user.id, name: name.trim(), email: normalizedEmail, role });
+    return reply(201, role === 'manager'
+      ? { id: created.user.id, name: accountName, username: accountName, role, mustChangePassword: true }
+      : { id: created.user.id, name: accountName, email: normalizedEmail, role });
   } catch {
     return reply(502, { error: 'Le service de comptes est momentanément indisponible. Vérifiez la liste avant de réessayer.' });
   }

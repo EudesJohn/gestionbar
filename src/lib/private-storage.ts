@@ -116,7 +116,7 @@ export async function unlockOfflineVault(email: string, password: string): Promi
   catch {
     const failures = account.failures + 1;
     await db.access.update(account.owner, { failures, retryAt: failures >= 5 ? Date.now() + 300000 : 0 });
-    throw new Error('Adresse e-mail ou mot de passe local incorrect.');
+    throw new Error('Identifiant ou mot de passe local incorrect.');
   }
   if (snapshot.profile.id !== account.owner || snapshot.offlineAccess?.email.toLowerCase() !== account.email || !hasOfflineAccess(snapshot)) {
     throw new Error('L’accès local doit être renouvelé. Reconnectez-vous avec Internet (au moins une fois tous les 30 jours).');
