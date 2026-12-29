@@ -1,6 +1,7 @@
 import type { Command, Data, DailyManagerPoint, Profile } from '../types';
 import { assertDailyAttendance, attendanceRequired, attendanceRoster, recordAttendance } from './attendance';
 import { today } from './format';
+import { consignmentDeclaredValue } from './consignments';
 
 const ensure: (condition: unknown, message: string) => asserts condition = (condition, message) => { if (!condition) throw new Error(message); };
 const amount = (value: number) => ensure(Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000, 'Indiquez un montant entier de 0 à 1 000 000 000 FCFA.');
@@ -65,16 +66,27 @@ export function applyDailyReceiptCommand(data: Data, command: Command, profile: 
     amount(total); amount(row.other);
     ensure(row.other <= total, 'Le montant des autres produits dépasse le total de la journée.');
     const sobebra = total - row.other;
+    // L'argent des boissons consignées payées ce jour est dans le cash/Momo
+    // déclaré, mais leur valeur est déjà sortie de la responsabilité du
+    // gérant à la consignation (ou au retrait payé) : la validation ne la
+    // déduit pas une deuxième fois. La répartition par famille déclarée
+    // doit donc inclure cet argent, dans la famille du produit consigné.
+    const consigned = consignmentDeclaredValue(data, row.managerId, row.date);
+    const reductionSobebra = sobebra - consigned.sobebra;
+    const reductionOther = row.other - consigned.other;
+    ensure(reductionSobebra >= 0 && reductionOther >= 0,
+      'La répartition Sobebra / autres produits doit inclure l’argent des boissons consignées payées ce jour, dans la famille de chaque produit consigné. Vérifiez le montant des autres produits.');
+    const reduction = reductionSobebra + reductionOther;
     const ledger = data.managerLedger.filter(l => l.managerId === row.managerId);
     const balance = ledger.reduce((b, l) => ({ total: b.total + l.merchandiseDelta, sobebra: b.sobebra + (l.sobebraDelta || 0), other: b.other + (l.otherDelta || 0) }), { total: 0, sobebra: 0, other: 0 });
-    ensure(total <= balance.total, 'Le total de la journée dépasse la marchandise confiée au gérant.');
-    ensure(total === 0 || balance.total === balance.sobebra + balance.other, 'L’administrateur doit répartir le solde initial entre Sobebra et Autres produits.');
-    ensure(sobebra <= balance.sobebra && row.other <= balance.other, 'Le montant dépasse la marchandise disponible dans une famille.');
+    ensure(reduction <= balance.total, 'Le total de la journée dépasse la marchandise confiée au gérant.');
+    ensure(reduction === 0 || balance.total === balance.sobebra + balance.other, 'L’administrateur doit répartir le solde initial entre Sobebra et Autres produits.');
+    ensure(reductionSobebra <= balance.sobebra && reductionOther <= balance.other, 'Le montant dépasse la marchandise disponible dans une famille.');
     const point: DailyManagerPoint = { id: row.id, managerId: row.managerId, date: row.date, total, sobebra, other: row.other,
       cash: sheets.reduce((n, s) => n + s.cash, 0), momo: sheets.reduce((n, s) => n + s.momo, 0), shortage: sheets.reduce((n, s) => n + s.shortage, 0), credit: sheets.reduce((n, s) => n + s.credit, 0), note: row.note.trim(), createdAt: now };
     data.dailyManagerPoints.push(point);
-    if (total) data.managerLedger.push({ id: uid(), managerId: row.managerId, date: row.date, kind: 'sales', merchandiseDelta: -total, sobebraDelta: -sobebra, otherDelta: -row.other,
-      cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: `Point de la journée · Sobebra ${sobebra} FCFA · Autres produits ${row.other} FCFA` });
+    if (reduction) data.managerLedger.push({ id: uid(), managerId: row.managerId, date: row.date, kind: 'sales', merchandiseDelta: -reduction, sobebraDelta: -reductionSobebra, otherDelta: -reductionOther,
+      cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: `Point de la journée · Sobebra ${sobebra} FCFA · Autres produits ${row.other} FCFA${consigned.total ? ` · dont boissons consignées payées ${consigned.total} FCFA déjà sorties de la responsabilité` : ''}` });
     const waiting = data.sheets.some(s => s.date === row.date && s.status === 'validated' && s.entrySource === 'daily_receipt' && !data.dailyManagerPoints!.some(p => p.date === row.date && p.managerId === s.managerId));
     if (!waiting) data.closures.push({ id: uid(), date: row.date, closedAt: now, note: row.note.trim() });
   }

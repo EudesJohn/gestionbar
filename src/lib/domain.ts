@@ -5,6 +5,7 @@ import { applyFeatureCommand, regularizeRepayment,recoverPayrollDebt } from './f
 import { approvedEmployee, attendanceRequired, employedOn, isRestDay, recordAttendance, validateAttendance } from './attendance';
 import { applyDailyReceiptCommand, receiptDay } from './daily-receipts';
 import { applyOperationCorrection, captureOperation, checkLegacyCorrectionWindow } from './operation-corrections';
+import { consignedQuantity, consignmentsOf, pendingConsignments, withdrawalMention } from './consignments';
 
 export const activeSheets = (data: Data, date?: string) => data.sheets.filter(s => s.status === 'validated' && (!date || s.date === date));
 export const salesValue = (sheet: Sheet) => sheet.mode === 'amount' ? sheet.merchandiseValue || 0 : sheet.lines.reduce((sum, l) => sum + lineAmount(l), 0);
@@ -85,7 +86,7 @@ export function payrollPreview(data: Data, employee: Employee, month: string, bo
 export function allowed(profile: Profile, type: Command['type']) {
   if (profile.role === 'admin') return true;
   if (profile.role !== 'manager') return false;
-  return ['operation.edit','operation.delete','employee.create','employee.depart','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','day.employee','day.finalize','manager.deposit','manager.inventory','punishment.propose','stock.loss'].includes(type);
+  return ['operation.edit','operation.delete','employee.create','employee.depart','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','day.employee','day.finalize','manager.deposit','manager.inventory','punishment.propose','stock.loss','consignment.create','consignment.withdraw','consignment.cancel'].includes(type);
 }
 function ensure(test: unknown, message: string): asserts test { if (!test) throw new Error(message); }
 function integer(value: number, label: string, max = 1_000_000_000) { ensure(Number.isSafeInteger(value) && value >= 0 && value <= max, `${label} : indiquez un entier positif ou nul (maximum ${max}).`); }
@@ -251,7 +252,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       for (const l of s.lines) {
         const p = productOf(data, l.productId); integer(l.received, 'Quantité reçue', 100000); integer(l.sold, 'Quantité vendue', 100000);
         ensure(l.received > 0 && l.sold <= l.received, 'La quantité vendue ne peut pas dépasser la quantité reçue.');
-        ensure(l.received <= p.stock, `Stock insuffisant : ${p.name} (${p.stock} disponible).`);
+        ensure(l.received <= p.stock - consignedQuantity(data, p.id), `Stock insuffisant : ${p.name} (${p.stock - consignedQuantity(data, p.id)} disponible, hors boissons consignées).`);
         l.price = p.price; l.priceQuantity = p.priceQuantity ?? 1; l.cost = p.cost;
         if(modern){integer(l.casesSold||0,'Casiers vendus');ensure((l.casesSold||0)*p.pack<=l.sold&&(p.family==='sobebra'||!l.casesSold),'Casiers vendus incohérents.');l.casePrice=p.casePrice;l.amount=saleAmount(p,l.sold,l.casesSold||0);p.stock-=l.sold;}else p.stock -= l.received;
       }
@@ -419,7 +420,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
         ensure(managerId, 'Sélectionnez le gérant dont le comptoir a subi la perte.');
         ensure(profile.role === 'admin' || managerId === profile.id, 'Un gérant ne peut déclarer une perte que sur son propre comptoir.');
         ensure(!data.dailyManagerPoints?.some(p => p.managerId === managerId && p.date === c.date), 'Le point de ce gérant est déjà validé pour cette journée : la perte ne peut plus y être déclarée.');
-        ensure(c.quantity <= counter, `Quantité supérieure au stock confié au comptoir pour ${product.name} (${counter}). Vérifiez la source de la perte.`);
+        ensure(c.quantity <= counter - consignedQuantity(data, product.id), `Quantité supérieure au stock du comptoir disponible pour ${product.name} (${counter - consignedQuantity(data, product.id)}, hors boissons consignées). Vérifiez la source de la perte.`);
         const balance = managerFamilyBalance(data, managerId);
         const familyBalance = product.family === 'sobebra' ? balance.sobebra : balance.other;
         ensure(saleAmount <= familyBalance, 'La valeur de la perte dépasse la marchandise de cette famille encore confiée à ce gérant. Vérifiez les remises et le point de la journée.');
@@ -434,11 +435,14 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
         costAmount, saleAmount, createdBy: profile.id });
       detail = `${product.name} · ${label} · −${c.quantity}`; break;
     }
+    case 'consignment.create': case 'consignment.withdraw': case 'consignment.cancel': {
+      detail = applyConsignmentCommand(data, command, profile, uid, now); break;
+    }
     case 'stock.reserve': {
       ensure(data.reserveVersion === 1, 'Actualisez l’application ou reconnectez-vous pour continuer.');
       const p = command.payload; dateValid(p.date); integer(p.actual, 'Réserve');
       const product = productOf(data, p.productId);
-      ensure(p.note.trim().length >= 3 && p.actual <= product.stock, 'La réserve comptée doit être comprise entre zéro et le stock total du bar. Indiquez un motif.');
+      ensure(p.note.trim().length >= 3 && p.actual <= product.stock - consignedQuantity(data, product.id), 'La réserve comptée doit être comprise entre zéro et le stock du bar hors boissons consignées au comptoir. Indiquez un motif.');
       product.reserveStock = p.actual; detail = `${product.name} · réserve comptée : ${p.actual}`; break;
     }
     case 'manager.entrust': {
@@ -523,4 +527,150 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
   data.audit.unshift({ id: uid(), date: now, actor: profile.name, action: command.type, detail });
   captureOperation(source,data,command,profile,now,generatedIds,options?.replay);
   return data;
+}
+
+type ConsignmentCommand = Extract<Command, { type: 'consignment.create' | 'consignment.withdraw' | 'consignment.cancel' }>;
+
+/**
+ * Boissons consignées (voir le modèle dans src/lib/consignments.ts).
+ * Le stock physique total ne bouge pas à la consignation : les bouteilles
+ * sont mises de côté au comptoir, identifiées « consignées », et sortent du
+ * disponible à la vente. Il baisse au retrait. L'argent payé entre dans le
+ * point du jour (cash/Momo de la serveuse) ; la valeur sort de la
+ * responsabilité du gérant par une écriture « consignment » sans cash, au
+ * moment où elle est payée (consignation payée, ou retrait d'une
+ * consignation à payer). La validation du point retranche cette valeur de
+ * sa déduction de marchandise : jamais de double compte, jamais une vente
+ * de produit, jamais un débit serveuse ou gérant.
+ */
+function applyConsignmentCommand(data: Data, command: ConsignmentCommand, profile: Profile, uid: () => string, now: string): string {
+  ensure(data.consignmentVersion === 1, 'Actualisez l’application ou reconnectez-vous pour continuer.');
+  data.consignments ||= [];
+  const familyBalanceOf = (managerId: string, family: string) => {
+    const balance = managerFamilyBalance(data, managerId);
+    return family === 'sobebra' ? balance.sobebra : balance.other;
+  };
+  const ledgerExit = (managerId: string, date: string, product: ReturnType<typeof productOf>, quantity: number,
+    amount: number, note: string) => {
+    data.managerLedger.push({ id: uid(), managerId, date, kind: 'consignment', merchandiseDelta: -amount,
+      sobebraDelta: product.family === 'sobebra' ? -amount : 0,
+      otherDelta: product.family === 'sobebra' ? 0 : -amount,
+      cashDelta: 0, momoDelta: 0, employeeDebt: 0, note,
+      lines: [{ productId: product.id, quantity, price: product.price, priceQuantity: product.priceQuantity ?? 1,
+        stockUnit: 'bottle', pack: product.pack, casePrice: product.casePrice, amount }] });
+  };
+  const checkMoneyCanEnterPoint = (employeeId: string, date: string, managerId: string) => {
+    ensure(!data.dailyManagerPoints?.some(p => p.managerId === managerId && p.date === date),
+      'Le point de ce gérant est déjà validé pour cette journée : l’argent de cette consignation ne peut plus y entrer. Enregistrez-la à la prochaine journée de service.');
+    ensure(!data.sheets.some(s => s.employeeId === employeeId && s.date === date && s.status === 'validated' && s.entrySource === 'daily_receipt'),
+      'Le point de cette serveuse est déjà enregistré pour cette journée : son cash et son Momo ne peuvent plus recevoir l’argent de cette consignation. Corrigez d’abord son point, ou choisissez la serveuse qui encaisse réellement.');
+  };
+  if (command.type === 'consignment.create') {
+    const c = command.payload; dateValid(c.date); integer(c.quantity, 'Quantité');
+    ensure(c.quantity > 0, 'Indiquez la quantité consignée (au moins 1).');
+    const clientName = c.clientName.trim();
+    ensure(Array.from(clientName).length >= 2 && Array.from(clientName).length <= 150,
+      'Indiquez le nom du client qui laisse ses boissons consignées (2 à 150 caractères).');
+    ensure(typeof c.paid === 'boolean', 'Indiquez si le client a déjà payé ou paiera au retrait.');
+    const note = (c.note || '').trim();
+    ensure(note.length <= 500, 'La précision ne doit pas dépasser 500 caractères.');
+    ensure(!data.closures.some(x => x.date === c.date),
+      'Cette journée est déjà clôturée : la consignation ne peut plus y être déclarée.');
+    ensure(!consignmentsOf(data).some(x => x.id === c.id), 'Cette consignation existe déjà.');
+    const product = productOf(data, c.productId);
+    const employee = employeeOf(data, c.employeeId);
+    ensure(employedOn(employee, c.date), 'Cette serveuse n’est pas en service à cette date.');
+    ensure(data.reserveVersion === 1 && product.reserveStock != null,
+      `Comptez d’abord la réserve de ${product.name} dans Stock & inventaire : la répartition réserve / comptoir doit être connue avant de consigner.`);
+    const managerId = profile.role === 'manager' ? profile.id : c.managerId;
+    ensure(managerId, 'Sélectionnez le gérant dont le comptoir garde les boissons consignées.');
+    ensure(profile.role === 'admin' || managerId === profile.id,
+      'Un gérant ne peut consigner que sur son propre comptoir.');
+    // L'argent payé entre dans le point du compte connecté : la sortie de
+    // responsabilité doit porter sur ce même compte, sinon double compte.
+    ensure(!c.paid || managerId === profile.id,
+      'Consignation déjà payée : connectez-vous avec le compte du gérant qui encaisse, pour que l’argent entre dans son point du jour.');
+    const counterAvailable = product.stock - product.reserveStock - consignedQuantity(data, product.id);
+    ensure(c.quantity <= counterAvailable,
+      `Quantité supérieure au stock du comptoir disponible pour ${product.name} (${counterAvailable}, hors réserve et hors boissons déjà consignées). Confiez d’abord des casiers au comptoir.`);
+    const amount = custodyValue(product, c.quantity);
+    integer(amount, 'Valeur consignée', 1_000_000_000_000);
+    // La valeur consignée est réservée dans la responsabilité du gérant :
+    // payée, elle en sort tout de suite ; à payer, elle y reste mais ne peut
+    // pas être promise deux fois (pool à payer déjà en attente déduit).
+    const pendingUnpaid = pendingConsignments(data, managerId)
+      .filter(x => !x.paid && x.family === (product.family === 'sobebra' ? 'sobebra' : 'other'))
+      .reduce((sum, x) => sum + x.amount, 0);
+    ensure(amount + pendingUnpaid <= familyBalanceOf(managerId, product.family || 'other'),
+      'La valeur consignée dépasse la marchandise de cette famille encore confiée à ce gérant. Vérifiez les remises et le point de la journée.');
+    if (c.paid) checkMoneyCanEnterPoint(employee.id, c.date, managerId);
+    data.consignments.push({ id: c.id, productId: product.id, quantity: c.quantity, clientName,
+      employeeId: employee.id, managerId, date: c.date, createdAt: now, paid: c.paid, amount,
+      family: product.family === 'sobebra' ? 'sobebra' : 'other', price: product.price,
+      priceQuantity: product.priceQuantity ?? 1, pack: product.pack, casePrice: product.casePrice,
+      status: 'pending', note: note || undefined, createdBy: profile.id });
+    if (c.paid) ledgerExit(managerId, c.date, product, c.quantity, amount,
+      `Boissons consignées déjà payées · ${clientName} · servie par ${employee.name}${note ? ` · ${note}` : ''}`);
+    return `${product.name} · ${c.quantity} consignée(s) pour ${clientName} · ${c.paid ? 'déjà payée' : 'à payer au retrait'} · serveuse ${employee.name}`;
+  }
+  const consignment = consignmentsOf(data).find(x => x.id === command.payload.id);
+  ensure(consignment, 'Consignation introuvable.');
+  const product = productOf(data, consignment.productId);
+  if (command.type === 'consignment.withdraw') {
+    const c = command.payload; dateValid(c.date);
+    ensure(c.date >= consignment.date, 'Le retrait ne peut pas être antérieur à la consignation.');
+    ensure(consignment.status !== 'withdrawn',
+      `Ces boissons ont déjà été retirées : ${withdrawalMention(consignment, data.employees)}. Un second retrait est impossible.`);
+    ensure(consignment.status !== 'cancelled',
+      'Cette consignation a été annulée : elle ne peut plus être retirée. Enregistrez une nouvelle consignation si le client laisse d’autres boissons.');
+    ensure(profile.role === 'admin' || consignment.managerId === profile.id,
+      'Cette consignation appartient au compte d’un autre gérant : le retrait se fait sur son comptoir.');
+    ensure(!data.closures.some(x => x.date === c.date),
+      'Cette journée est déjà clôturée : le retrait ne peut plus y être déclaré.');
+    const employee = employeeOf(data, c.employeeId);
+    ensure(employedOn(employee, c.date), 'Cette serveuse n’est pas en service à cette date.');
+    if (!consignment.paid) {
+      // Le client paie au retrait : l'argent entre dans le point du jour du
+      // compte qui gardait les bouteilles, et la valeur sort alors de sa
+      // responsabilité. Même compte connecté, sinon double compte.
+      ensure(consignment.managerId === profile.id,
+        'Consignation à payer : connectez-vous avec le compte du gérant qui gardait les boissons, pour que l’argent entre dans son point du jour.');
+      checkMoneyCanEnterPoint(employee.id, c.date, consignment.managerId);
+      ensure(consignment.amount <= familyBalanceOf(consignment.managerId, consignment.family),
+        'La valeur à payer dépasse la marchandise de cette famille encore confiée à ce gérant. Vérifiez le dernier inventaire du comptoir avant le retrait.');
+    }
+    ensure(product.stock >= consignment.quantity,
+      `Stock physique insuffisant pour retirer ces boissons (${product.stock} présent). Vérifiez le comptage du stock.`);
+    consignment.status = 'withdrawn';
+    consignment.withdrawnOn = c.date; consignment.withdrawnAt = now;
+    consignment.withdrawnByEmployeeId = employee.id; consignment.withdrawnBy = profile.id;
+    product.stock -= consignment.quantity;
+    data.movements.push({ id: uid(), date: c.date, productId: product.id, quantity: -consignment.quantity,
+      type: 'consignment', recordedAt: now, managerId: consignment.managerId, consignmentId: consignment.id,
+      saleAmount: consignment.amount, createdBy: profile.id,
+      note: `Retrait de boissons consignées · ${consignment.clientName} · servie par ${employee.name}` });
+    if (!consignment.paid) ledgerExit(consignment.managerId, c.date, product, consignment.quantity, consignment.amount,
+      `Retrait de boissons consignées payé au retrait · ${consignment.clientName} · servie par ${employee.name}`);
+    return `${product.name} · ${consignment.quantity} retirée(s) par ${consignment.clientName} · servie par ${employee.name}${consignment.paid ? ' · déjà payée, aucun argent au retrait' : ` · ${consignment.amount} FCFA payés au retrait`}`;
+  }
+  // Annulation d'une consignation en attente, uniquement à payer : les
+  // bouteilles reviennent au disponible, sans argent ni écriture. Déjà
+  // payée, l'argent est dans le point du jour : seul le retrait (ou une
+  // correction dans les 5 heures) peut solder la consignation.
+  const c = command.payload; dateValid(c.date);
+  ensure(c.date >= consignment.date, 'L’annulation ne peut pas être antérieure à la consignation.');
+  ensure(c.reason.trim().length >= 3 && c.reason.trim().length <= 500,
+    'Indiquez le motif de l’annulation (3 à 500 caractères).');
+  ensure(profile.role === 'admin' || consignment.managerId === profile.id,
+    'Cette consignation appartient au compte d’un autre gérant.');
+  ensure(consignment.status === 'pending',
+    consignment.status === 'withdrawn'
+      ? `Ces boissons ont déjà été retirées : ${withdrawalMention(consignment, data.employees)}.`
+      : 'Cette consignation est déjà annulée.');
+  ensure(!consignment.paid,
+    'Cette consignation est déjà payée : elle ne peut pas être annulée ici. Le client doit retirer ses boissons, ou corrigez la saisie dans les 5 heures.');
+  consignment.status = 'cancelled';
+  consignment.cancelledOn = c.date; consignment.cancelledAt = now;
+  consignment.cancellationReason = c.reason.trim();
+  return `${product.name} · consignation de ${consignment.clientName} annulée · ${c.reason.trim()}`;
 }

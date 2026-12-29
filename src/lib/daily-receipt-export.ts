@@ -3,6 +3,7 @@ import { attendanceLabels, attendanceRoster } from './attendance';
 import { summary } from './domain';
 import { dateLabel, fcfa } from './format';
 import { lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals } from './stock-display';
+import { consignmentStatusLabel, consignmentsForDay, withdrawalMention } from './consignments';
 
 export async function exportDailyReceipt(data: Data, date: string, manager: Profile, includeCosts = false) {
   const { jsPDF } = await import('jspdf');
@@ -43,6 +44,18 @@ export async function exportDailyReceipt(data: Data, date: string, manager: Prof
         ...(includeCosts ? [money(m.costAmount || 0)] : [])]),
       foot: [[text('TOTAL — ni vente, ni manquant'), String(totalsLoss.quantity), '', '', money(totalsLoss.saleAmount), ...(includeCosts ? [money(totalsLoss.costAmount)] : [])]],
       showFoot: 'lastPage', headStyles: { fillColor: [20, 61, 50] }, footStyles: { fillColor: [228, 239, 232], textColor: [20, 61, 50] }, styles: { fontSize: 8, cellPadding: 2 }, margin: { left: 14, right: 14, bottom: 20 } });
+    y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY - 26;
+  }
+  const consignedDay = consignmentsForDay(data, date, manager.id);
+  const consignmentRows = [...consignedDay.created, ...consignedDay.withdrawn.filter(c => c.date !== date)];
+  if (consignmentRows.length || consignedDay.pending.length) {
+    autoTable(pdf, { startY: y + 26, head: [['Boissons consignées', 'Quantité', 'Client', 'Serveuse', 'Paiement', 'Valeur', 'État / mention']],
+      body: [...consignmentRows.map(c => [text(data.products.find(p => p.id === c.productId)?.name || 'Produit'), String(c.quantity),
+        text(c.clientName), text(data.employees.find(e => e.id === c.employeeId)?.name || ''),
+        c.paid ? 'Déjà payée' : 'À payer au retrait', money(c.amount),
+        text(c.status === 'withdrawn' ? withdrawalMention(c, data.employees) : consignmentStatusLabel(c))]),
+        ...(consignedDay.pending.length ? [[text('Encore en attente de retrait (toutes dates)'), String(consignedDay.pending.reduce((n, c) => n + c.quantity, 0)), '', '', '', money(consignedDay.pending.reduce((n, c) => n + c.amount, 0)), text(`${consignedDay.pending.length} consignation(s)`)]] : [])],
+      showFoot: 'lastPage', headStyles: { fillColor: [20, 61, 50] }, styles: { fontSize: 8, cellPadding: 2 }, margin: { left: 14, right: 14, bottom: 20 } });
     y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY - 26;
   }
   const clients = sheets.flatMap(s => (s.clientCredits || []).map(c => [text(data.employees.find(e => e.id === s.employeeId)?.name || ''), text(c.client), text(c.contact), money(c.amount)]));

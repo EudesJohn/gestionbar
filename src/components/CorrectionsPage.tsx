@@ -19,7 +19,7 @@ const labels: Record<string, string> = {
   quantity: 'Quantité', actual: 'Quantité comptée', merchandiseValue: 'Valeur des produits pris (FCFA)', sobebraValue: 'Sobebra pris (FCFA)', otherValue: 'Autres produits pris (FCFA)',
   other: 'Autres produits vendus (FCFA)', sobebra: 'Part Sobebra (FCFA)', expected: 'Solde attendu (FCFA)',
   supplier: 'Fournisseur', reference: 'Référence du bon', purchaseAmount: 'Achat total (FCFA)',
-  client: 'Nom du client', contact: 'Numéro du client', received: 'Quantité reçue', sold: 'Quantité vendue', casesSold: 'Dont casiers vendus',
+  client: 'Nom du client', clientName: 'Nom du client', paid: 'Paiement de la consignation', contact: 'Numéro du client', received: 'Quantité reçue', sold: 'Quantité vendue', casesSold: 'Dont casiers vendus',
   startsOn: 'Début', endsOn: 'Fin', month: 'Mois concerné', method: 'Mode de règlement', bonus: 'Prime (FCFA)', net: 'Net corrigé total (FCFA)', source: 'Source de la perte',
 };
 const arrays: Record<string, { label: string; fields: string[] }> = {
@@ -80,6 +80,7 @@ function RecordedValues({payload}:{payload:Payload}) {
     if(key==='managerId')text=profiles.find(row=>row.id===value)?.name||(profile && profile.id===value?profile.name:'Gérant');
     if(key==='status')text=({worked:'A travaillé',rest:'Repos',absent:'N’a pas travaillé'} as Record<string,string>)[text]||text;
     if(key==='method')text=text==='cash'?'Cash':text==='momo'?'Mobile Money':text;
+    if(key==='paid')text=value===true?'Déjà payée':'À payer au retrait';
     if(key==='kind')text=({fine:'Amende',warning:'Avertissement',suspension:'Mise à pied',advance:'Avance',credit:'Dette client',shortage:'Manquant',other:'Autre retenue',periodic:'Inventaire périodique',initial:'Inventaire de départ'} as Record<string,string>)[text]||text;
     return <div key={key}><dt>{arrays[key]?.label||labels[key]||'Nature'}</dt><dd>{Array.isArray(value)?value.map((row,index)=><RecordedValues key={index} payload={row as Payload}/>):text}</dd></div>;
   })}</dl>;
@@ -135,6 +136,7 @@ function PayloadFields({ payload, type, update, prefix = '' }: { payload: Payloa
       return <section className="correction-array" key={key}><h3>{schema.label}</h3>{value.map((row: Payload,index) => <div className="correction-row" key={index}><PayloadFields payload={Object.fromEntries(schema.fields.filter(field => field in row).map(field => [field,row[field]]))} type={type} prefix={`${prefix}${index+1} · `} update={next => change(key,value.map((item,i) => i === index ? {...item,...next} : item))} />{['clientCredits','lines','productTotals'].includes(key) && <Button type="button" variant="ghost" onClick={() => change(key,value.filter((_,i) => i !== index))}>Retirer la ligne {index+1}</Button>}</div>)}{['clientCredits','lines','productTotals'].includes(key) && <Button type="button" variant="secondary" onClick={add}>Ajouter une ligne · {schema.label}</Button>}</section>;
     }
     let options: {value:string;label:string}[] | undefined;
+    const changeValue = (next: unknown) => change(key, key === 'paid' ? next === 'true' : next);
     if (key === 'employeeId') options = data.employees.map(row => ({value:row.id,label:row.name}));
     if (key === 'productId') options = data.products.map(row => ({value:row.id,label:row.name}));
     if (key === 'managerId') options = [...new Map([...(profile?[profile]:[]),...profiles].map(row => [row.id,row])).values()].filter(row => row.role !== 'pending').map(row => ({value:row.id,label:row.name}));
@@ -142,8 +144,9 @@ function PayloadFields({ payload, type, update, prefix = '' }: { payload: Payloa
     if (key === 'method') options = [{value:'cash',label:'Cash'},{value:'momo',label:'Mobile Money'}];
     if (key === 'source') options = [{value:'reserve',label:'Réserve'},{value:'counter',label:'Comptoir'}];
     if (key === 'reason' && type === 'stock.loss') options = [{value:'casse',label:'Casse'},{value:'fuite',label:'Fuite'}];
+    if (key === 'paid') options = [{value:'true',label:'Déjà payée'},{value:'false',label:'À payer au retrait'}];
     if (key === 'kind') options = (type === 'punishment.propose' ? [['warning','Avertissement'],['fine','Amende'],['suspension','Mise à pied']] : type === 'inventory.record' ? [['initial','Inventaire de départ'],['periodic','Inventaire périodique']] : [['advance','Avance'],['other','Autre retenue'],['shortage','Manquant'],['credit','Dette client']]).map(([value,label]) => ({value,label}));
-    return <Field label={label} key={key}>{options ? <Select value={String(value ?? '')} onChange={event => change(key,event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select> : numeric.has(key) ? <Input type="number" min={0} max={1_000_000_000_000} step={1} inputMode="numeric" value={Number(value || 0)} onChange={event => {
+    return <Field label={label} key={key}>{options ? <Select value={String(value ?? '')} onChange={event => changeValue(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select> : numeric.has(key) ? <Input type="number" min={0} max={1_000_000_000_000} step={1} inputMode="numeric" value={Number(value || 0)} onChange={event => {
       const next = {...payload,[key]:Number(event.target.value)};
       if (type === 'manager.allocate' && key === 'sobebra') next.other = Number(payload.sobebra || 0)+Number(payload.other || 0)-Number(event.target.value);
       update(next);

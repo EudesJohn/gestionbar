@@ -10,6 +10,8 @@ import type { AttendanceStatus, ClientCredit } from '../types';
 import { Badge, Button, ErrorMessage, Field, FormFooter, Input, Modal, Select } from './ui';
 import { DailyPointForm } from './DailyPointForm';
 import { LossSection } from './StockLoss';
+import { ConsignmentSection } from './Consignments';
+import { consignmentDeclaredValue } from '../lib/consignments';
 import { busyProblem, closedDayProblem, creditProblems, managerStockProblems } from '../lib/action-feedback';
 import type { ActionProblem } from '../lib/action-feedback';
 
@@ -133,6 +135,10 @@ export function DailyReceiptPoint({ date, close, notify, initialManagerId }: Pro
         {missing.length > 0 && <p className="form-error" role="alert">À renseigner : {missing.map(row => row.employee.name).join(', ')}. Utilisez « Enregistrer le point d’une serveuse ».</p>}
         <ErrorMessage error={stockError} problems={stockProblems} />
         <LossSection date={date} managerId={managerId} notify={notify} readOnly={!!point || data.closures.some(c => c.date === date)} />
+        <ConsignmentSection date={date} managerId={managerId} notify={notify} readOnly={!!point || data.closures.some(c => c.date === date)} />
+        {!point && consignmentDeclaredValue(data, managerId, date).total > 0 && <p className="info-box">Boissons consignées payées ce jour : {fcfa(consignmentDeclaredValue(data, managerId, date).total)}.
+          Cet argent doit être dans le cash ou le Momo de la serveuse concernée et dans la répartition Sobebra / autres produits, selon la famille du produit consigné.
+          Il ne sera pas déduit une deuxième fois de la marchandise du gérant à la validation.</p>}
         {point ? <div className="success-box"><Check size={18} /> Point de ce gérant validé. Les montants sont verrouillés.</div> : <Field label="Autres produits vendus (FCFA)" hint="Après le comptage, indiquez la valeur des autres produits vendus. Mettez 0 s’il n’y en a pas."><Input {...amounts} max={total} value={other} onChange={e => setOther(e.target.value)} required /></Field>}
         <div className="mini-totals"><span>Sobebra<strong>{fcfa(total - otherValue)}</strong></span><span>Autres produits<strong>{fcfa(otherValue)}</strong></span><span>Total de la journée<strong>{fcfa(total)}</strong></span></div>
         <p className="form-note">La répartition conserve le total et les sommes remises en cash et Momo. À la validation, elle diminue les deux comptes de marchandises du gérant.</p>

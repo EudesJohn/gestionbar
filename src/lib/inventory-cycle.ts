@@ -1,6 +1,7 @@
 import type { Data } from '../types';
 import { custodyValue } from './business';
 import { managerFamilyBalance } from './domain';
+import { consignmentPool } from './consignments';
 
 export interface FamilyValue { sobebra: number; other: number; total: number }
 const empty = (): FamilyValue => ({ sobebra: 0, other: 0, total: 0 });
@@ -25,7 +26,13 @@ export function theoreticalValues(data: Data) {
       add(counter, product.family, custodyValue(product, product.stock - product.reserveStock));
     } else unknown++;
   }
-  return { total, reserve: unknown ? null : reserve, counter: unknown ? null : counter, unknown };
+  // Pool consigné présent : payé = déjà hors responsabilité du gérant
+  // (à exclure du compté du comptoir), à payer = encore dedans (à inclure
+  // dans le compté). Dans les deux cas, jamais un manquant.
+  const pool = consignmentPool(data);
+  return { total, reserve: unknown ? null : reserve, counter: unknown ? null : counter, unknown,
+    consignedPaid: pool.paid, consignedUnpaid: pool.unpaid,
+    consignedPaidQuantity: pool.paidQuantity, consignedUnpaidQuantity: pool.unpaidQuantity };
 }
 
 /** Théorique du comptoir d'un gérant : déjà net des ventes, manquants quotidiens et casses déclarées. */

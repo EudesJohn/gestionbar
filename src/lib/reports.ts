@@ -23,7 +23,11 @@ export function scopedReportData(data: Data, managerId = '', employeeId = ''): D
    return { ...data, sheets, debts,
      // Casses et fuites : jamais attribuées à une serveuse ; en filtre gérant,
      // seules ses pertes au comptoir restent (la réserve relève de l'admin).
-     movements: data.movements.filter(m => m.type !== 'loss' || (!employeeId && (!managerId || (m.lossSource === 'counter' && m.managerId === managerId)))), settlements: data.settlements.filter(s => debtIds.has(s.debtId)),
+     movements: data.movements.filter(m => m.type !== 'loss' || (!employeeId && (!managerId || (m.lossSource === 'counter' && m.managerId === managerId)))),
+     // Boissons consignées : filtrées par comptoir et par serveuse concernée
+     // (consignation ou retrait), jamais comptées comme des ventes.
+     consignments: (data.consignments || []).filter(c => (!managerId || c.managerId === managerId)
+       && (!employeeId || c.employeeId === employeeId || c.withdrawnByEmployeeId === employeeId)), settlements: data.settlements.filter(s => debtIds.has(s.debtId)),
      attendance: (data.attendance || []).filter(a => !employeeId || a.employeeId === employeeId),
      dailyManagerPoints: (data.dailyManagerPoints || []).filter(p => !employeeId && (!managerId || p.managerId === managerId)),
     employees: data.employees.filter(e => !employeeId || e.id === employeeId),

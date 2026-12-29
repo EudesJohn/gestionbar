@@ -10,6 +10,7 @@ import { Button, Empty, ErrorMessage, Field, Input, Modal, Select } from './ui';
 import { busyProblem, creditProblems, problemsOf } from '../lib/action-feedback';
 import { useActionFeedback } from './ActionFeedback';
 import { LossSection } from './StockLoss';
+import { ConsignmentSection } from './Consignments';
 
 const amounts = { type: 'number', min: 0, max: 1_000_000_000, step: 1, inputMode: 'numeric' } as const;
 type AttendanceChoice = AttendanceStatus | '';
@@ -137,6 +138,7 @@ export function DailyPointForm({ date, close, notify }: { date: string; close: (
         </section>)}
         {!rows.length && !controlled && <Empty title="Aucune prise enregistrée sur votre compte" text="Enregistrez la serveuse et le montant des produits pris avant de faire le point." />}
         <LossSection date={date} managerId={profile?.role === 'manager' ? profile.id : undefined} notify={notify} readOnly={!!existing} />
+        <ConsignmentSection date={date} managerId={profile?.role === 'manager' ? profile.id : undefined} notify={notify} readOnly={!!existing} />
         <div className="mini-totals"><span>Marchandise prise<strong>{fcfa(total.taken)}</strong></span><span>Cash<strong>{fcfa(total.cash)}</strong></span><span>Mobile Money<strong>{fcfa(total.momo)}</strong></span><span>Total rapporté<strong>{fcfa(total.cash + total.momo)}</strong></span><span>Dépenses<strong>{fcfa(total.expense)}</strong></span><span>Crédits clients<strong>{fcfa(total.credit)}</strong></span><span>Manquants<strong>{fcfa(total.shortage)}</strong></span></div>
         {otherPending && <p className="form-note">D’autres gérants ont des prises à pointer. Votre point sera enregistré sur votre compte ; la dernière validation clôturera la journée entière.</p>}
         {!existing?.productTotals?.length && !otherPending && data.dailyProductReportVersion === 1 && <section className="secondary-section">

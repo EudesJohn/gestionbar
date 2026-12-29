@@ -6,6 +6,10 @@ export interface StockBreakdown {
   available: number | null;
   /** Quantité confiée au comptoir (tous gérants), ou null si inconnue. */
   counter: number | null;
+  /** Dont bouteilles consignées encore présentes au comptoir (mises de côté). */
+  consigned: number;
+  /** Comptoir encore disponible à la vente : confié − consignées, ou null. */
+  counterAvailable: number | null;
   /** Total physique du bar. */
   total: number;
   badge: 'Réserve vide' | 'Réserve basse' | 'Réserve à compter' | null;
@@ -17,15 +21,15 @@ export interface StockBreakdown {
  * (reserveVersion absent) ou pas encore comptée (reserveStock null),
  * disponible et confié restent inconnus.
  */
-export function stockBreakdown(product: Product, reserveVersion?: number): StockBreakdown {
+export function stockBreakdown(product: Product, reserveVersion?: number, consigned = 0): StockBreakdown {
   const total = product.stock;
   if (reserveVersion !== 1 || product.reserveStock == null) {
-    return { available: null, counter: null, total, badge: 'Réserve à compter' };
+    return { available: null, counter: null, consigned, counterAvailable: null, total, badge: 'Réserve à compter' };
   }
   const available = product.reserveStock;
   const counter = total - available;
   const badge = available === 0 ? 'Réserve vide' : available <= product.threshold ? 'Réserve basse' : null;
-  return { available, counter, total, badge };
+  return { available, counter, consigned, counterAvailable: counter - consigned, total, badge };
 }
 
 export const reserveNeedsAttention = (product: Product, reserveVersion?: number) =>
@@ -47,12 +51,14 @@ export const unitLabel = (product: Product) =>
     : familyOf(product) === 'sobebra' ? 'bouteilles' : 'unités';
 
 /** Texte compact : « Disponible en réserve : 0 · Confié au comptoir : 48 · Total physique : 48 ». */
-export function stockBreakdownText(product: Product, reserveVersion?: number): string {
-  const b = stockBreakdown(product, reserveVersion);
+export function stockBreakdownText(product: Product, reserveVersion?: number, consigned = 0): string {
+  const b = stockBreakdown(product, reserveVersion, consigned);
   if (b.available === null || b.counter === null) {
     return `Disponible en réserve : réserve à compter · Confié au comptoir : répartition non suivie · Total physique : ${formatQuantity(product, b.total)}`;
   }
-  return `Disponible en réserve : ${formatQuantity(product, b.available)} · Confié au comptoir : ${formatQuantity(product, b.counter)} · Total physique : ${formatQuantity(product, b.total)} (${b.available} + ${b.counter} = ${b.total} ${unitLabel(product)})`;
+  const consignedText = b.consigned > 0
+    ? ` · dont consignées : ${formatQuantity(product, b.consigned)} (disponibles à la vente au comptoir : ${formatQuantity(product, b.counterAvailable || 0)})` : '';
+  return `Disponible en réserve : ${formatQuantity(product, b.available)} · Confié au comptoir : ${formatQuantity(product, b.counter)}${consignedText} · Total physique : ${formatQuantity(product, b.total)} (${b.available} + ${b.counter} = ${b.total} ${unitLabel(product)})`;
 }
 
 export const lossReasonLabels = { casse: 'Casse', fuite: 'Fuite' } as const;

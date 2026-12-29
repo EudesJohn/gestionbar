@@ -7,12 +7,12 @@ import { Badge } from './ui';
  * disponible en réserve (en gras), confié au comptoir, total physique,
  * avec l'équation disponible + confié = total.
  */
-export function StockBreakdown({ product, reserveVersion }: { product: Product; reserveVersion?: number }) {
-  const b = stockBreakdown(product, reserveVersion);
+export function StockBreakdown({ product, reserveVersion, consigned = 0 }: { product: Product; reserveVersion?: number; consigned?: number }) {
+  const b = stockBreakdown(product, reserveVersion, consigned);
   return <div className="stock-breakdown">
     <strong>Disponible en réserve : {b.available === null ? 'réserve à compter' : formatQuantity(product, b.available)}
       {b.badge && <> <Badge tone={b.badge === 'Réserve vide' ? 'red' : 'orange'}>{b.badge}</Badge></>}</strong>
-    <span>Confié au comptoir : {b.counter === null ? 'répartition non suivie' : formatQuantity(product, b.counter)}</span>
+    <span>Confié au comptoir : {b.counter === null ? 'répartition non suivie' : formatQuantity(product, b.counter)}{b.consigned > 0 && <> · dont consignées : {formatQuantity(product, b.consigned)} · disponibles à la vente : {formatQuantity(product, b.counterAvailable || 0)}</>}</span>
     <span>Total physique : {formatQuantity(product, b.total)}</span>
     <small>{b.available !== null && b.counter !== null
       ? `${b.available} + ${b.counter} = ${b.total} ${unitLabel(product)}`

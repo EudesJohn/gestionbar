@@ -1,5 +1,6 @@
 import type { Data, Employee, InventoryLine, PayPeriod, Product, SaleLine } from '../types';
 import { fcfa, shiftDate, today } from './format';
+import { consignedQuantity } from './consignments';
 
 export const familyLabels = { sobebra: 'Sobebra', other: 'Autres produits' };
 export const familyOf = (p: Product) => p.family || 'other';
@@ -28,9 +29,14 @@ export function inventoryPreview(data: Data, p: Product, counted: number): Inven
   const baseline = data.inventoryBaselines?.find(b => b.productId === p.id) || { quantity: p.stock, at: new Date().toISOString() };
   const supplies = data.movements.filter(m => m.productId === p.id && m.type === 'supply' && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + m.quantity, 0);
   const losses = data.movements.filter(m => m.productId === p.id && m.type === 'loss' && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + Math.abs(m.quantity), 0);
+  // Retraits de consignations : sorties physiques déjà payées (ou payées au
+  // retrait), jamais des ventes ni des manquants. Les bouteilles consignées
+  // encore présentes font partie du compté et sont identifiées à part.
+  const consignmentWithdrawals = data.movements.filter(m => m.productId === p.id && m.type === 'consignment' && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + Math.abs(m.quantity), 0);
+  const consigned = consignedQuantity(data, p.id);
   const declared = data.sheets.filter(s => s.status === 'validated' && s.createdAt > baseline.at).reduce((n, s) => n + s.lines.filter(l => l.productId === p.id).reduce((v, l) => v + l.sold, 0), 0);
-  const sold = baseline.quantity + supplies - losses - counted;
-  return { productId: p.id, opening: baseline.quantity, supplies, losses, counted, sold, declared, gap: sold - declared, cost: p.cost, price: p.price, priceQuantity: p.priceQuantity ?? 1, openingAt: baseline.at };
+  const sold = baseline.quantity + supplies - losses - consignmentWithdrawals - counted;
+  return { productId: p.id, opening: baseline.quantity, supplies, losses, consignmentWithdrawals, consigned, counted, sold, declared, gap: sold - declared, cost: p.cost, price: p.price, priceQuantity: p.priceQuantity ?? 1, openingAt: baseline.at };
 }
 export function monthBounds(month: string) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mois invalide.');

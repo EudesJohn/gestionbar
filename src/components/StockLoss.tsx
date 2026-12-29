@@ -4,6 +4,7 @@ import { useStore } from '../store';
 import { dateLabel, fcfa, shiftDate, today, uid } from '../lib/format';
 import { formatQuantity, lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals, stockBreakdown } from '../lib/stock-display';
 import type { LossReason, LossSource } from '../types';
+import { consignedQuantity } from '../lib/consignments';
 import { Badge, Button, ErrorMessage, Field, FormFooter, Input, Modal, Select } from './ui';
 import { QuantityInput } from './BottleStockPages';
 
@@ -67,7 +68,7 @@ function LossForm({ date, managerId, close, notify }: {
   const [note, setNote] = useState('');
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const breakdown = product ? stockBreakdown(product, data.reserveVersion) : null;
+  const breakdown = product ? stockBreakdown(product, data.reserveVersion, consignedQuantity(data, product.id)) : null;
   const duplicate = lossesInRange(data, date, date).some(m => m.productId === productId && m.lossReason === reason && m.lossSource === source);
   return <Modal title="Déclarer une casse ou une fuite"
     description="Le stock baisse à la source déclarée. Ni la serveuse ni le gérant ne sont débités, et ce n’est ni une vente ni un manquant."
@@ -91,7 +92,7 @@ function LossForm({ date, managerId, close, notify }: {
         {product && breakdown && <p className="form-note">
           <strong>Disponible en réserve : {breakdown.available === null ? 'réserve à compter' : formatQuantity(product, breakdown.available)}</strong>
           {breakdown.badge && <> <Badge tone={breakdown.badge === 'Réserve vide' ? 'red' : 'orange'}>{breakdown.badge}</Badge></>}
-          <br />Confié au comptoir : {breakdown.counter === null ? 'répartition non suivie' : formatQuantity(product, breakdown.counter)}
+          <br />Confié au comptoir : {breakdown.counter === null ? 'répartition non suivie' : formatQuantity(product, breakdown.counter)}{breakdown.consigned > 0 && <> · dont consignées : {formatQuantity(product, breakdown.consigned)} (hors perte déclarable)</>}
           <br />Total physique : {formatQuantity(product, breakdown.total)}
           {breakdown.available !== null && breakdown.counter !== null && <> ({breakdown.available} + {breakdown.counter} = {breakdown.total})</>}
         </p>}

@@ -43,13 +43,31 @@ export interface Debt {
   managerId?: string; managerInventoryId?: string;
 }
 export interface Settlement { id: string; debtId: string; amount: number; date: string; method: 'cash' | 'momo' | 'payroll' | 'reversal'; note: string }
+export type ConsignmentStatus = 'pending' | 'withdrawn' | 'cancelled';
+/**
+ * Boissons consignées : bouteilles payées (ou à payer au retrait) laissées
+ * au comptoir au nom d'un client, servies par une serveuse nommée.
+ * En attente, elles restent physiquement au bar, identifiées « consignées »,
+ * et ne sont plus disponibles à la vente. Payées, leur valeur est déjà
+ * sortie de la responsabilité du gérant ; à payer, elle y reste jusqu'au
+ * retrait. Jamais comptées comme une vente de produit.
+ */
+export interface Consignment {
+  id: string; productId: string; quantity: number; clientName: string;
+  employeeId: string; managerId: string; date: string; createdAt: string;
+  paid: boolean; amount: number; family: 'sobebra' | 'other';
+  price: number; priceQuantity?: number; pack?: number; casePrice?: number;
+  status: ConsignmentStatus; note?: string; createdBy?: string;
+  withdrawnOn?: string; withdrawnAt?: string; withdrawnByEmployeeId?: string; withdrawnBy?: string;
+  cancelledOn?: string; cancelledAt?: string; cancellationReason?: string;
+}
 export type LossReason = 'casse' | 'fuite';
 export type LossSource = 'reserve' | 'counter';
 export interface Movement {
   id: string; date: string; productId: string; quantity: number;
-  type: 'supply' | 'issue' | 'inventory' | 'reversal' | 'loss'; note: string; sheetId?: string; recordedAt?: string;
+  type: 'supply' | 'issue' | 'inventory' | 'reversal' | 'loss' | 'consignment'; note: string; sheetId?: string; recordedAt?: string;
   lossReason?: LossReason; lossSource?: LossSource; managerId?: string;
-  costAmount?: number; saleAmount?: number; createdBy?: string;
+  costAmount?: number; saleAmount?: number; createdBy?: string; consignmentId?: string;
 }
 export interface Payroll {
   id: string; employeeId: string; month: string; base: number; bonus: number;
@@ -63,7 +81,7 @@ export interface DailyManagerPoint { id: string; managerId: string; date: string
 export interface DailyEmployeeInput { id: string; date: string; employeeId: string; status: AttendanceStatus; cash: number; momo: number; shortage: number; clientCredits: ClientCredit[] }
 export interface CustodyLine { productId: string; quantity: number; price: number; priceQuantity?: number; stockUnit: 'case' | 'bottle'; pack?: number; casePrice?: number | null; amount?: number }
 export interface ManagerEntry {
-  id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'collection' | 'deposit' | 'repayment' | 'reversal' | 'family_allocation' | 'loss' | 'inventory_adjustment';
+  id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'collection' | 'deposit' | 'repayment' | 'reversal' | 'family_allocation' | 'loss' | 'inventory_adjustment' | 'consignment';
   merchandiseDelta: number; cashDelta: number; momoDelta: number; employeeDebt: number;
   note: string; sheetId?: string; reversalOf?: string; lines?: CustodyLine[];
   sobebraDelta?: number; otherDelta?: number;
@@ -78,7 +96,7 @@ export interface Settings {
   paymentDelayDays?: number;
 }
 export interface StockReceipt { id: string; productId: string; date: string; quantity: number; purchaseAmount: number; supplier: string; reference: string; cost: number; price: number; priceQuantity?: number; createdAt: string }
-export interface InventoryLine { productId: string; opening: number; supplies: number; losses?: number; counted: number; sold: number; declared: number; gap: number; cost: number; price: number; priceQuantity?: number; openingAt: string;previousStock?:number;baselineQuantity?:number }
+export interface InventoryLine { productId: string; opening: number; supplies: number; losses?: number; consignmentWithdrawals?: number; consigned?: number; counted: number; sold: number; declared: number; gap: number; cost: number; price: number; priceQuantity?: number; openingAt: string;previousStock?:number;baselineQuantity?:number }
 export interface Inventory { id: string; date: string; kind: 'initial' | 'periodic'; note: string; createdAt: string; lines: InventoryLine[] }
 export interface InventoryBaseline { productId: string; quantity: number; at: string }
 export interface Punishment { id: string; employeeId: string; date: string; kind: 'warning' | 'fine' | 'suspension'; reason: string; amount: number; month: string; startsOn?: string; endsOn?: string; status: 'proposed' | 'validated' | 'cancelled'; author: string; createdAt: string; validatedBy?: string; validatedAt?: string; cancellationReason?: string; cancelledBy?: string; cancelledAt?: string; debtId?: string }
@@ -97,6 +115,8 @@ export interface Data {
   reserveVersion?: number;
   lossVersion?: number;
   inventoryCycleVersion?: number;
+  consignmentVersion?: number;
+  consignments?: Consignment[];
   operations?: OperationRecord[];
   payslipArchives?: Payslip[];
   securityVersion?: number;
@@ -139,6 +159,9 @@ export type Command =
   | { type: 'stock.inventory'; payload: { productId: string; actual: number; note: string; date: string } }
   | { type: 'stock.reserve'; payload: { productId: string; actual: number; note: string; date: string } }
   | { type: 'stock.loss'; payload: { id: string; productId: string; quantity: number; reason: LossReason; source: LossSource; managerId?: string; note: string; date: string } }
+  | { type: 'consignment.create'; payload: { id: string; productId: string; quantity: number; clientName: string; employeeId: string; managerId?: string; date: string; paid: boolean; note?: string } }
+  | { type: 'consignment.withdraw'; payload: { id: string; employeeId: string; date: string } }
+  | { type: 'consignment.cancel'; payload: { id: string; date: string; reason: string } }
   | { type: 'inventory.record'; payload: { id: string; date: string; kind: Inventory['kind']; note: string; lines: { productId: string; actual: number }[] } }
   | {type:'stock.receipt.reverse'|'inventory.reverse';payload:{id:string;reason:string}}
   | { type: 'punishment.propose'; payload: Omit<Punishment, 'status' | 'author' | 'createdAt'> }

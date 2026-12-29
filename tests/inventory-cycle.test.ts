@@ -70,7 +70,7 @@ describe('casses et fuites', () => {
   });
   it('limites : source vide, quantité excessive, mauvais rôle, version absente', () => {
     const data = stocked();
-    expect(() => applyCommand(data, { type: 'stock.loss', payload: { id: randomUUID(), productId: 'castel', quantity: 49, reason: 'casse', source: 'counter', date: day, note: '' } }, manager)).toThrow('confié au comptoir');
+    expect(() => applyCommand(data, { type: 'stock.loss', payload: { id: randomUUID(), productId: 'castel', quantity: 49, reason: 'casse', source: 'counter', date: day, note: '' } }, manager)).toThrow('stock du comptoir disponible');
     expect(() => applyCommand(data, { type: 'stock.loss', payload: { id: randomUUID(), productId: 'castel', quantity: 1, reason: 'fuite', source: 'reserve', date: day, note: '' } }, manager)).toThrow('administrateur');
     const old = stocked(); delete old.lossVersion;
     expect(() => applyCommand(old, { type: 'stock.loss', payload: { id: randomUUID(), productId: 'castel', quantity: 1, reason: 'casse', source: 'counter', date: day, note: '' } }, manager)).toThrow('Actualisez');

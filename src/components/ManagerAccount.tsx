@@ -9,6 +9,7 @@ import { Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, Pa
 import { custodyValue,priceLabel,quantityLabel } from '../lib/business';
 import { stockBreakdownText } from '../lib/stock-display';
 import { theoreticalValues, inventoryGap } from '../lib/inventory-cycle';
+import { consignmentPool } from '../lib/consignments';
 import { QuantityInput } from './BottleStockPages';
 import { CreateAccount } from './AccountsPanel';
 import { ManagerStockSummary } from './ManagerStockSummary';
@@ -17,7 +18,7 @@ import { demoProblem, noManagerProblem, productLineProblem, synchronizationProbl
 import type { ActionProblem } from '../lib/action-feedback';
 
 const amountInput = { type: 'number', min: 0, max: 1000000000, step: 1, inputMode: 'numeric' } as const;
-const labels = { loss: 'Casse / fuite au comptoir', entrust: 'Marchandise confiée', sales: 'Produits pris / fiche serveuse', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse', family_allocation: 'Répartition par famille', inventory_adjustment: 'Inventaire du comptoir validé' };
+const labels = { loss: 'Casse / fuite au comptoir', entrust: 'Marchandise confiée', sales: 'Produits pris / fiche serveuse', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse', family_allocation: 'Répartition par famille', inventory_adjustment: 'Inventaire du comptoir validé', consignment: 'Boissons consignées' };
 
 function custodyDetail(line: CustodyLine) {
   if (line.stockUnit === 'case') return `${line.quantity} casier(s) × ${fcfa(line.price)}`;
@@ -159,6 +160,7 @@ function ManagerOperation({ type, managerId, close, notify }: { type: 'entrust' 
               <span>Théorique réserve du promoteur (jamais imputée au gérant)<strong>{values.reserve ? `${fcfa(values.reserve.total)} · Sobebra ${fcfa(values.reserve.sobebra)} · autres ${fcfa(values.reserve.other)}` : 'Répartition à compter'}</strong></span>
             </div>
             <p className="form-note">Le théorique du comptoir est déjà net des ventes des points validés (cash, Momo, manquants quotidiens et dettes serveuses déjà enregistrés) et des casses/fuites déclarées : seul un manquant nouveau, inexpliqué, sera imputé. Comptez les bouteilles pleines du comptoir (frigo et comptoir), en valeur de vente par famille.</p>
+            {(()=>{const pool=consignmentPool(data,managerId);return pool.quantity>0&&<p className="info-box">Boissons consignées présentes sur ce comptoir : déjà payées {fcfa(pool.paid.total)} (Sobebra {fcfa(pool.paid.sobebra)} · autres {fcfa(pool.paid.other)}) — elles appartiennent aux clients, ne les comptez pas dans le compté du gérant. À payer {fcfa(pool.unpaid.total)} (Sobebra {fcfa(pool.unpaid.sobebra)} · autres {fcfa(pool.unpaid.other)}) — comptez-les, elles sont encore sous la responsabilité du gérant. Ainsi, aucune consignation ne devient un manquant.</p>;})()}
             {profile?.role === 'admin' && data.inventoryCycleVersion === 1 ? <>
               <div className="form-grid">
                 <Field label="Valeur Sobebra réellement comptée (FCFA)"><Input {...amountInput} value={actualSobebra} onChange={e => setActualSobebra(Number(e.target.value))} required /></Field>

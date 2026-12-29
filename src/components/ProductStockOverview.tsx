@@ -9,6 +9,7 @@ import type { Product } from '../types';
 import { HelpScope } from './Help';
 import { StockBreakdown } from './StockBreakdown';
 import { lossesInRange } from '../lib/stock-display';
+import { consignedQuantity } from '../lib/consignments';
 import { Badge, Empty, ErrorMessage, Field, Input, SearchInput, SectionTitle, Select } from './ui';
 
 export interface QuantityView {
@@ -67,7 +68,7 @@ export function ProductStockOverview({ date, quantityView, setQuantityView }: Qu
     {incomplete && <p className="stock-quantity-notice"><strong>Quantités vendues à compléter.</strong> Dates concernées : {missingDates.map(day => dateLabel(day)).join(', ')}. Les points saisis uniquement en montant ne précisent pas les produits vendus. Les nombres affichés couvrent les ventes détaillées ; complétez les quantités du point de journée ou faites un inventaire pour actualiser le restant.</p>}
     <div className="table-scroll"><table aria-label="Quantités vendues, casses et stock restant par produit"><thead><tr><th>Produit</th><th>Nombre vendu</th><th>Casses et fuites</th><th>Stock restant : disponible, confié, total</th></tr></thead><tbody>{rows.map(product => {
       const quantity = sold(product);
-      return <tr key={product.id}><td><strong>{product.name}</strong><small>{familyLabels[familyOf(product)]}</small></td><td>{rangeError ? '—' : incomplete && !quantity ? <Badge tone="orange">À renseigner</Badge> : <Quantity product={product} value={quantity} />}</td><td>{rangeError ? '—' : <Quantity product={product} value={losses(product)} />}</td><td><StockBreakdown product={product} reserveVersion={data.reserveVersion} /></td></tr>;
+      return <tr key={product.id}><td><strong>{product.name}</strong><small>{familyLabels[familyOf(product)]}</small></td><td>{rangeError ? '—' : incomplete && !quantity ? <Badge tone="orange">À renseigner</Badge> : <Quantity product={product} value={quantity} />}</td><td>{rangeError ? '—' : <Quantity product={product} value={losses(product)} />}</td><td><StockBreakdown product={product} reserveVersion={data.reserveVersion} consigned={consignedQuantity(data, product.id)} /></td></tr>;
     })}</tbody><tfoot><tr><td>Total des quantités<small>{rows.length} produit(s) affiché(s)</small></td><td>{rangeError ? '—' : money(rows.reduce((total, product) => total + sold(product), 0))}<small>{incomplete ? 'Ventes détaillées connues' : 'Bouteilles / unités'}</small></td><td>{rangeError ? '—' : money(rows.reduce((total, product) => total + losses(product), 0))}<small>Hors ventes</small></td><td>{money(rows.reduce((total, product) => total + product.stock, 0))}<small>Total physique, bouteilles / unités</small></td></tr></tfoot></table></div>
     {!rows.length && <Empty title="Aucun produit trouvé" text="Modifiez la famille ou la recherche pour retrouver un produit." />}
     <p className="stock-quantity-note">Quantités de tout l’établissement. Début et fin inclus dans le nombre vendu et dans les casses et fuites (jamais comptées comme vendues). Pour chaque produit : disponible en réserve + confié au comptoir = total physique. Un produit entièrement confié affiche donc 0 disponible en réserve, même si son total physique n’est pas nul.</p>
