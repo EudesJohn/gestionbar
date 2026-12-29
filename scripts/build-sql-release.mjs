@@ -57,7 +57,7 @@ const stages = [
   },
   // Once 018 wraps get_snapshot, rerunning 015 would replace that public wrapper.
   { file: '202612090015_daily_product_totals_fix.sql', installed: [routine('get_snapshot_pre_018()')] },
-  { file: '202612100016_product_lot_prices.sql' },
+  { file: '202612100016_product_lot_prices.sql', installed: [column('products','price_quantity'),column('sale_lines','price_quantity'),column('inventory_lines','price_quantity'),routine('priced_amount(bigint,bigint,integer)')] },
   { file: '202612100017_connected_sheet_manager.sql' },
   { file: '202612100018_daily_collection_and_repeat_issues.sql', installed: [column('daily_sheets','collection_status'),column('daily_sheets','collection_sheet_id'),routine('apply_command_pre_018(uuid,jsonb)'),routine('get_snapshot_pre_018()')] },
   { file: '202612110019_daily_control_employee_approval_and_manager_families.sql', installed: [table('attendance_records'), column('bar_settings','attendance_starts_on'), column('employees','approval_status'), column('manager_ledger','sobebra_delta'), column('manager_ledger','other_delta'), routine('apply_command_pre_019(uuid,jsonb)'), routine('get_snapshot_pre_019()')] },
@@ -66,6 +66,8 @@ const stages = [
   { file: '202612160022_reserve_stock.sql', installed: [column('products','reserve_stock'),column('manager_ledger','reserve_tracked'),routine('apply_command_pre_reserve(uuid,jsonb)'),routine('get_snapshot_pre_reserve()')] },
   { file: '202612160023_admin_reset_data.sql', installed: [routine('admin_reset_data(text)')] },
   { file: '202612200024_release_rest_and_settings.sql', installed: [column('employees','release_status'),column('employees','release_reason'),routine('apply_command_pre_release(uuid,jsonb)'),routine('get_snapshot_pre_release()'),`not (${column('bar_settings','closing_time')})`] },
+  { file: '202612290025_stock_losses.sql', installed: [column('stock_movements','loss_reason'),column('stock_movements','loss_source'),column('inventory_lines','losses'),routine('apply_command_pre_loss(uuid,jsonb)'),routine('get_snapshot_pre_loss()')] },
+  { file: '202612290026_inventory_cycle.sql', installed: [column('manager_inventories','expected_sobebra'),column('debts','manager_inventory_id'),routine('apply_command_pre_manager_inventory(uuid,jsonb)'),routine('get_snapshot_pre_inventory_cycle()')] },
 ];
 
 function migrationBody(sql, name) {
@@ -76,7 +78,7 @@ function migrationBody(sql, name) {
 }
 
 export async function buildSqlRelease() {
-  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 024.
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 026.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -157,7 +159,7 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-    'Livraison SQL 006 a 024 terminee' as resultat,
+    'Livraison SQL 006 a 026 terminee' as resultat,
    not exists(select 1 from information_schema.columns where table_schema='public' and table_name='bar_settings' and column_name='closing_time') as heure_cloture_supprimee_ok,
    public.priced_amount(3, 1000, 3) = 1000 as lot_trois_ok,
    public.priced_amount(6, 1000, 3) = 2000 as lot_six_ok,
@@ -165,6 +167,7 @@ select
   public.stock_parts(242, 24) = '{"cases":10,"bottles":2}'::jsonb as decomposition_casiers_ok,
   public.bottles(0, 7, 24) = 7 as bouteilles_seules_ok,
   public.inventory_sold(240, 48, 200) = 88 as inventaire_88_ok,
+  public.inventory_sold(240, 48, 3, 200) = 85 as inventaire_casses_ok,
   public.stock_value(100, 1000) = 100000 as voddy_100000_ok,
   public.product_gain(120, 600, 800) = 24000 as gain_24000_ok,
   date '2026-01-31' + 5 = date '2026-02-05' as echeance_5_fevrier_ok,

@@ -302,6 +302,49 @@ describe.sequential('new business requirements in PostgreSQL', () => {
     const eid=await employee(),debt=randomUUID(),period=randomUUID();await command('debt.create',{id:debt,employeeId:eid,date:'2026-08-10',kind:'shortage',amount:5000,note:'Manquant avant correction'});await command('payroll.open',{id:period,employeeId:eid,month:'2026-08'});await command('payroll.close',{id:period,bonus:0});await command('payroll.payment',{id:randomUUID(),periodId:period,amount:20000,date:'2026-09-05',method:'cash'});await command('payroll.correct',{id:period,net:20000,reason:'Correction documentée du net de la période'});
     const data=await snapshot();expect(data.debts.find(d=>d.id===debt)?.balance).toBe(0);expect(data.payslips?.at(-1)?.snapshot).toMatchObject({effectiveNet:20000,paid:20000,remaining:0});
   });
+
+  it('déclare casses/fuites et valide le cycle d’inventaire sans double débit',async()=>{
+    const date=today();
+    const castel=await product('Castel cycle',72);
+    const voddy=await product('Voddy cycle',100,true);
+    const eid=await employee(60000);
+    await db.exec('reset role');
+    const freshManager=randomUUID(),sid=randomUUID();
+    await db.query('insert into auth.users(id,email) values($1,$2)',[freshManager,'gerant-cycle@test.invalid']);
+    await db.query("update public.profiles set role='manager' where id=$1",[freshManager]);
+    await db.query('insert into auth.sessions(id,user_id) values($1,$2)',[sid,freshManager]);
+    sessions.set(freshManager,sid);
+    await db.exec('set role authenticated');await user();
+    await command('manager.entrust',{id:randomUUID(),managerId:freshManager,date,note:'Remise cycle',lines:[{productId:castel,quantity:48},{productId:voddy,quantity:50}]});
+    let data=await snapshot();
+    expect(data.lossVersion).toBe(1);expect(data.inventoryCycleVersion).toBe(1);
+    expect(data.products.find(p=>p.id===castel)).toMatchObject({stock:72,reserveStock:24});
+    // Casse comptoir par le gérant, fuite réserve par l'admin.
+    await user(freshManager);
+    await command('stock.loss',{id:randomUUID(),productId:voddy,quantity:2,reason:'casse',source:'counter',date,note:''});
+    await expect(command('stock.loss',{id:randomUUID(),productId:castel,quantity:1,reason:'fuite',source:'reserve',date,note:''})).rejects.toThrow('administrateur');
+    await user();
+    await command('stock.loss',{id:randomUUID(),productId:castel,quantity:1,reason:'fuite',source:'reserve',date,note:''});
+    data=await snapshot();
+    expect(data.products.find(p=>p.id===castel)).toMatchObject({stock:71,reserveStock:23});
+    expect(data.products.find(p=>p.id===voddy)).toMatchObject({stock:98,reserveStock:50});
+    expect(data.movements.filter(m=>m.type==='loss')).toHaveLength(2);
+    expect(data.debts.filter(d=>d.managerId===freshManager)).toHaveLength(0);
+    // Théorique comptoir : Sobebra 48*800=38400 (casier 19200), autres 50000-2000=48000.
+    const inventoryId=randomUUID();
+    const payload={id:inventoryId,managerId:freshManager,date,actual:85400,chargeShortage:true,actualSobebra:37400,actualOther:48000,employeeId:eid,note:'Inventaire cycle'};
+    const request=randomUUID();
+    await command('manager.inventory',payload,request);
+    await command('manager.inventory',payload,request); // rejeu idempotent
+    data=await snapshot();
+    expect(data.managerInventories.filter(i=>i.id===inventoryId)).toMatchObject([{expected:86400,actual:85400,shortage:1000,surplus:0,validated:true}]);
+    expect(data.debts.filter(d=>d.managerInventoryId===inventoryId)).toMatchObject([{employeeId:eid,managerId:freshManager,balance:1000,kind:'shortage'}]);
+    expect(data.managerLedger.filter(e=>e.kind==='inventory_adjustment'&&e.managerId===freshManager)).toHaveLength(1);
+    // Inventaire physique après pertes : vendu déduit exclut les casses.
+    await command('inventory.record',{id:randomUUID(),date,kind:'periodic',note:'Comptage après casse',lines:[{productId:voddy,actual:98}]});
+    data=await snapshot();
+    expect(data.inventories?.at(-1)?.lines[0]).toMatchObject({losses:2,counted:98});
+  });
   it('enforces RLS, denies helper RPCs and audits every new validated object',async()=>{
     await user(manager);for(const action of ['payroll.open','payroll.close','payroll.payment','payroll.correct','employee.pay-delay','absence.create','inventory.reverse','stock.receipt.reverse'])await expect(command(action,{id:randomUUID()})).rejects.toThrow('administrateur');
     await db.exec('reset role');const tables=await db.query<{name:string;rls:boolean;policies:number;write:boolean}>(`select c.relname name,c.relrowsecurity rls,(select count(*)::integer from pg_policy where polrelid=c.oid) policies,has_table_privilege('authenticated',c.oid,'INSERT,UPDATE,DELETE') write from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and c.relname in ('stock_receipts','inventory_sessions','inventory_lines','inventory_baselines','punishments','pay_periods','salary_payments','payslips','pay_corrections','pay_adjustments','stock_reversals')`);

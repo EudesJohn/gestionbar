@@ -20,7 +20,7 @@ const labels: Record<string, string> = {
   other: 'Autres produits vendus (FCFA)', sobebra: 'Part Sobebra (FCFA)', expected: 'Solde attendu (FCFA)',
   supplier: 'Fournisseur', reference: 'Référence du bon', purchaseAmount: 'Achat total (FCFA)',
   client: 'Nom du client', contact: 'Numéro du client', received: 'Quantité reçue', sold: 'Quantité vendue', casesSold: 'Dont casiers vendus',
-  startsOn: 'Début', endsOn: 'Fin', month: 'Mois concerné', method: 'Mode de règlement', bonus: 'Prime (FCFA)', net: 'Net corrigé total (FCFA)',
+  startsOn: 'Début', endsOn: 'Fin', month: 'Mois concerné', method: 'Mode de règlement', bonus: 'Prime (FCFA)', net: 'Net corrigé total (FCFA)', source: 'Source de la perte',
 };
 const arrays: Record<string, { label: string; fields: string[] }> = {
   clientCredits: { label: 'Dettes clients', fields: ['client','contact','amount'] },
@@ -140,6 +140,8 @@ function PayloadFields({ payload, type, update, prefix = '' }: { payload: Payloa
     if (key === 'managerId') options = [...new Map([...(profile?[profile]:[]),...profiles].map(row => [row.id,row])).values()].filter(row => row.role !== 'pending').map(row => ({value:row.id,label:row.name}));
     if (key === 'status') options = [{value:'worked',label:'A travaillé'},{value:'rest',label:'Repos'},{value:'absent',label:'N’a pas travaillé'}];
     if (key === 'method') options = [{value:'cash',label:'Cash'},{value:'momo',label:'Mobile Money'}];
+    if (key === 'source') options = [{value:'reserve',label:'Réserve'},{value:'counter',label:'Comptoir'}];
+    if (key === 'reason' && type === 'stock.loss') options = [{value:'casse',label:'Casse'},{value:'fuite',label:'Fuite'}];
     if (key === 'kind') options = (type === 'punishment.propose' ? [['warning','Avertissement'],['fine','Amende'],['suspension','Mise à pied']] : type === 'inventory.record' ? [['initial','Inventaire de départ'],['periodic','Inventaire périodique']] : [['advance','Avance'],['other','Autre retenue'],['shortage','Manquant'],['credit','Dette client']]).map(([value,label]) => ({value,label}));
     return <Field label={label} key={key}>{options ? <Select value={String(value ?? '')} onChange={event => change(key,event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select> : numeric.has(key) ? <Input type="number" min={0} max={1_000_000_000_000} step={1} inputMode="numeric" value={Number(value || 0)} onChange={event => {
       const next = {...payload,[key]:Number(event.target.value)};

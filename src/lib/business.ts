@@ -27,9 +27,10 @@ export const custodyValue = (p: Product, quantity: number) => familyOf(p) === 's
 export function inventoryPreview(data: Data, p: Product, counted: number): InventoryLine {
   const baseline = data.inventoryBaselines?.find(b => b.productId === p.id) || { quantity: p.stock, at: new Date().toISOString() };
   const supplies = data.movements.filter(m => m.productId === p.id && m.type === 'supply' && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + m.quantity, 0);
+  const losses = data.movements.filter(m => m.productId === p.id && m.type === 'loss' && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + Math.abs(m.quantity), 0);
   const declared = data.sheets.filter(s => s.status === 'validated' && s.createdAt > baseline.at).reduce((n, s) => n + s.lines.filter(l => l.productId === p.id).reduce((v, l) => v + l.sold, 0), 0);
-  const sold = baseline.quantity + supplies - counted;
-  return { productId: p.id, opening: baseline.quantity, supplies, counted, sold, declared, gap: sold - declared, cost: p.cost, price: p.price, priceQuantity: p.priceQuantity ?? 1, openingAt: baseline.at };
+  const sold = baseline.quantity + supplies - losses - counted;
+  return { productId: p.id, opening: baseline.quantity, supplies, losses, counted, sold, declared, gap: sold - declared, cost: p.cost, price: p.price, priceQuantity: p.priceQuantity ?? 1, openingAt: baseline.at };
 }
 export function monthBounds(month: string) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mois invalide.');

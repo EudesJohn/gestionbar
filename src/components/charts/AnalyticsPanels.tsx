@@ -6,6 +6,7 @@ import type { Grouping } from '../../lib/analytics';
 import { dateLabel, fcfa } from '../../lib/format';
 import { ActivityCalendar, ChartCard, DonutChart, RankingChart, TimeChart } from './Charts';
 import { Select } from '../ui';
+import { stockBreakdown, stockBreakdownText } from '../../lib/stock-display';
 
 export function SalesTrend({ data, from, to, grouping = 'day', onGrouping }: { data: Data; from: string; to: string; grouping?: Grouping; onGrouping?: (grouping: Grouping) => void }) {
   const a = useMemo(() => analyze(data, from, to, grouping), [data, from, to, grouping]);
@@ -65,8 +66,8 @@ export function AnalyticsPanels({ data, from, to, grouping = 'day', extended = f
         <DonutChart title="Répartition des dettes en cours" slices={debts.map((debt, i) => ({ label: debtLabels[debt.kind], value: debt.value, color: colors[i] }))} emptyText="Aucune dette restante. Tous les soldes sont à zéro." />
         <p className="visual-footnote">Les remboursements et les retenues sur salaire réduisent ces soldes.</p>
       </ChartCard>
-      <ChartCard title="Réserve & seuils de stock" description="Les sept produits les plus proches de leur seuil, au stock actuel.">
-        <RankingChart title="Stock actuel et seuils d’alerte" unit="unités" items={stockCoverage(data).map(p => ({ label: p.name, value: p.stock, threshold: p.threshold, color: p.stock <= p.threshold ? c.orange : c.green, detail: `Unité : ${p.stockUnit==='case'?'casier / carton':'bouteille (ancien catalogue)'} · seuil ${p.threshold} · ${p.stock <= p.threshold ? 'à réapprovisionner' : 'disponible'}` }))} emptyText="Ajoutez des produits et un inventaire de départ pour suivre la réserve." />
+      <ChartCard title="Réserve & seuils de stock" description="Les sept produits dont la réserve disponible est la plus proche du seuil.">
+        <RankingChart title="Réserve disponible et seuils d’alerte" unit="unités" items={stockCoverage(data).map(p => { const b = stockBreakdown(p, data.reserveVersion); const value = b.available ?? p.stock; return { label: p.name, value, threshold: p.threshold, color: b.badge ? c.orange : c.green, detail: `${stockBreakdownText(p, data.reserveVersion)} · seuil de réserve ${p.threshold}` }; })} emptyText="Ajoutez des produits et un inventaire de départ pour suivre la réserve." />
         <p className="visual-footnote"><span className="threshold-key" />Le repère vertical indique le seuil d’alerte.</p>
       </ChartCard>
     </div>

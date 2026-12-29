@@ -1,15 +1,15 @@
 # Fichier SQL unique de cette livraison
 
 Le seul fichier à exécuter est [supabase/livraison_complete.sql](../supabase/livraison_complete.sql).
-Il contient toutes les modifications des migrations 006 à 024, dans un bloc transactionnel. Il reconnaît les étapes déjà installées. Il n’est pas nécessaire de copier les migrations séparément.
+Il contient toutes les modifications des migrations 006 à 026, dans un bloc transactionnel. Il reconnaît les étapes déjà installées. Il n’est pas nécessaire de copier les migrations séparément.
 
 ## Exécution
 
 1. Synchroniser les opérations en attente des appareils et fermer les anciennes sessions pendant la mise à jour.
 2. Dans le projet Supabase existant de Comptoir, ouvrir **SQL Editor → New query**, avec le rôle `postgres`.
 3. Copier **tout** `supabase/livraison_complete.sql` et l’exécuter en une seule requête. Aucune variable n’est à remplacer.
-4. Le dernier résultat doit indiquer **Livraison SQL 006 a 024 terminee**, avec tous les contrôles `_ok` à `true`.
-5. Publier puis ouvrir l’application actualisée. Le gérant voit les soldes Sobebra et Autres produits ; le point quotidien demande la situation de toutes les serveuses.
+4. Le dernier résultat doit indiquer **Livraison SQL 006 a 026 terminee**, avec tous les contrôles `_ok` à `true`.
+5. Publier puis ouvrir l’application actualisée. Le point de la journée propose la rubrique « Casses et fuites » ; l’inventaire annonce le théorique Sobebra / autres produits et l’administrateur peut valider l’inventaire du comptoir avec imputation du manquant nouveau.
 
 Le fichier vise la base existante du projet, dont les migrations 001 à 005 sont déjà installées. Ces prérequis sont contrôlés avant tout changement. Une base partiellement installée provoque un refus et l’annulation de toute la transaction. Ce script n’est pas une réinitialisation de base et ne crée aucun compte, mot de passe ou jeu de démonstration.
 
@@ -49,3 +49,6 @@ npm run test:sql
 ```
 
 Les tests utilisent PostgreSQL embarqué (PGlite). Ils vérifient les mises à jour depuis plusieurs états de base, la répétition du fichier sans reconversion du stock, la conservation de l’historique, les prises répétées, les points avec plusieurs gérants, les crédits, les rejouements après perte de réponse et le complément des produits.
+
+- À partir de 025 : casses et fuites déclarables avant validation du point, avec motif et source obligatoires (réserve = administrateur, comptoir = compte du gérant). Ni serveuse ni gérant débités ; la valeur de vente d'une perte au comptoir sort de la responsabilité du gérant, sans cash, Momo ni dette. Les pertes sont exclues des ventes, des manquants et du vendu déduit d'inventaire. Le stock s'affiche partout en disponible en réserve + confié au comptoir = total physique.
+- À partir de 026 : cycle d'inventaire du comptoir. Le théorique Sobebra / autres produits est annoncé avant comptage (total du bar, réserve du promoteur, comptoir du gérant) ; il est déjà net des ventes des points validés, des manquants quotidiens déjà en dette et des casses/fuites déclarées. Seul le manquant nouveau, inexpliqué, sur le comptoir est imputé au gérant en dette tracée, reprise en retenue sur la fiche de paie rattachée lors de la validation ; la réserve n'est jamais imputée. Un surplus est signalé sans crédit d'argent. Le compté validé devient le nouveau stock témoin. Correction ou annulation dans les 5 heures avec motif et archive.

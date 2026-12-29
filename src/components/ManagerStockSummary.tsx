@@ -38,7 +38,7 @@ export function ManagerStockSummary({ managerId, managers, setManagerId, quantit
         : balance.unallocated < 0 && <p className="stock-balance-notice">La répartition de l’ancien stock présente un écart de {fcfa(balance.unallocated)} avec le total. L’administrateur doit vérifier l’historique du compte.</p>}
       {pendingPoints.length > 0 && <p className="stock-balance-notice">Points de journée à valider : {new Set(pendingPoints.map(sheet => sheet.date)).size}. {fcfa(pendingValue)} de produits seront déduits du stock après validation de leur répartition.</p>}
       {balance.pendingCount > 0 && <p className="stock-balance-notice">Anciennes prises en attente de point : {balance.pendingCount} ({fcfa(balance.pending)}). Elles sont déjà déduites du stock affiché.</p>}
-      <p className="stock-balance-note">Solde actuel, toutes dates confondues. Les marchandises confiées au gérant augmentent le stock ; le point de journée validé le diminue.</p>
+      <p className="stock-balance-note">Solde actuel, toutes dates confondues. Pour chaque produit ci-dessus : disponible en réserve + confié au comptoir = total physique. Les valeurs ci-dessous sont celles du compte de ce gérant : les marchandises confiées augmentent son stock, le point de journée validé et les casses ou fuites au comptoir le diminuent, sans débit pour le gérant.</p>
     </> : <p className="stock-balance-note">Créez un compte gérant, puis confiez-lui les produits pour suivre la valeur de son stock ici.</p>}
   </section></HelpScope>;
 }

@@ -85,7 +85,7 @@ export function payrollPreview(data: Data, employee: Employee, month: string, bo
 export function allowed(profile: Profile, type: Command['type']) {
   if (profile.role === 'admin') return true;
   if (profile.role !== 'manager') return false;
-  return ['operation.edit','operation.delete','employee.create','employee.depart','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','day.employee','day.finalize','manager.deposit','manager.inventory','punishment.propose'].includes(type);
+  return ['operation.edit','operation.delete','employee.create','employee.depart','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','day.employee','day.finalize','manager.deposit','manager.inventory','punishment.propose','stock.loss'].includes(type);
 }
 function ensure(test: unknown, message: string): asserts test { if (!test) throw new Error(message); }
 function integer(value: number, label: string, max = 1_000_000_000) { ensure(Number.isSafeInteger(value) && value >= 0 && value <= max, `${label} : indiquez un entier positif ou nul (maximum ${max}).`); }
@@ -115,8 +115,8 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       if (!previous) product.reserveStock = product.stock;
       else if (previous.reserve != null && product.stock !== previous.stock) {
         const delta = product.stock - previous.stock;
-        if (command.type === 'stock.supply' || command.type === 'stock.receipt.reverse') {
-          ensure(previous.reserve + delta >= 0, 'La livraison a déjà été confiée au gérant. Annulez d’abord la remise.');
+        if (command.type === 'stock.supply' || command.type === 'stock.receipt.reverse' || (command.type === 'stock.loss' && command.payload.source === 'reserve')) {
+          ensure(previous.reserve + delta >= 0, command.type === 'stock.loss' ? 'La quantité déclarée dépasse la réserve disponible.' : 'La livraison a déjà été confiée au gérant. Annulez d’abord la remise.');
           product.reserveStock = previous.reserve + delta;
         } else product.reserveStock = Math.min(previous.reserve, product.stock);
       }
@@ -393,6 +393,47 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
     case 'manager.allocate': {
       const c=command.payload;integer(c.sobebra,'Sobebra');integer(c.other,'Autres produits');integer(c.expected,'Solde attendu');dateValid(c.date);ensure(c.note.trim().length>=5,'Expliquez la répartition du solde.');const b=managerFamilyBalance(data,c.managerId);ensure(b.pendingCount===0,'Terminez les prises en attente avant de répartir le solde.');ensure(b.merchandise===c.expected&&c.sobebra+c.other===b.unallocated,'Le solde a changé ou la répartition ne correspond pas au montant non classé.');data.managerLedger.push({id:c.id,managerId:c.managerId,date:c.date,kind:'family_allocation',merchandiseDelta:0,sobebraDelta:c.sobebra,otherDelta:c.other,cashDelta:0,momoDelta:0,employeeDebt:0,note:c.note});detail=c.note;break;
     }
+    case 'stock.loss': {
+      const c = command.payload; dateValid(c.date); integer(c.quantity, 'Quantité');
+      ensure(data.lossVersion === 1, 'Installez la mise à jour « casses et fuites » du fichier SQL complet avant de déclarer une casse ou une fuite.');
+      ensure(c.quantity > 0, 'Indiquez la quantité cassée ou perdue (au moins 1).');
+      ensure(c.reason === 'casse' || c.reason === 'fuite', 'Choisissez le motif : casse ou fuite.');
+      ensure(c.source === 'reserve' || c.source === 'counter', 'Indiquez où la perte a eu lieu : réserve ou comptoir.');
+      ensure(c.note.trim().length <= 500, 'La précision ne doit pas dépasser 500 caractères.');
+      ensure(!data.closures.some(x => x.date === c.date), 'Cette journée est déjà clôturée : la casse ou la fuite ne peut plus y être déclarée.');
+      ensure(!data.movements.some(m => m.id === c.id), 'Cette déclaration de casse ou fuite existe déjà.');
+      const product = productOf(data, c.productId);
+      ensure(data.reserveVersion === 1 && product.reserveStock != null, `Comptez d’abord la réserve de ${product.name} dans Stock & inventaire : la répartition réserve / comptoir doit être connue avant de déclarer une perte.`);
+      const reserve = product.reserveStock;
+      const counter = product.stock - reserve;
+      const note = c.note.trim();
+      const label = `${c.reason === 'casse' ? 'Casse' : 'Fuite'} ${c.source === 'reserve' ? 'en réserve' : 'au comptoir'}${note ? ` · ${note}` : ''}`;
+      const costAmount = c.quantity * product.cost;
+      const saleAmount = custodyValue(product, c.quantity);
+      integer(costAmount, 'Valeur d’achat', 1_000_000_000_000); integer(saleAmount, 'Valeur de vente', 1_000_000_000_000);
+      if (c.source === 'reserve') {
+        ensure(profile.role === 'admin', 'Seul l’administrateur peut déclarer une casse ou une fuite en réserve. Au comptoir, déclarez la perte sur votre compte gérant.');
+        ensure(c.quantity <= reserve, `Quantité supérieure à la réserve disponible de ${product.name} (${reserve}). Vérifiez le comptage de la réserve.`);
+      } else {
+        const managerId = profile.role === 'manager' ? profile.id : c.managerId;
+        ensure(managerId, 'Sélectionnez le gérant dont le comptoir a subi la perte.');
+        ensure(profile.role === 'admin' || managerId === profile.id, 'Un gérant ne peut déclarer une perte que sur son propre comptoir.');
+        ensure(!data.dailyManagerPoints?.some(p => p.managerId === managerId && p.date === c.date), 'Le point de ce gérant est déjà validé pour cette journée : la perte ne peut plus y être déclarée.');
+        ensure(c.quantity <= counter, `Quantité supérieure au stock confié au comptoir pour ${product.name} (${counter}). Vérifiez la source de la perte.`);
+        const balance = managerFamilyBalance(data, managerId);
+        const familyBalance = product.family === 'sobebra' ? balance.sobebra : balance.other;
+        ensure(saleAmount <= familyBalance, 'La valeur de la perte dépasse la marchandise de cette famille encore confiée à ce gérant. Vérifiez les remises et le point de la journée.');
+        data.managerLedger.push({ id: uid(), managerId, date: c.date, kind: 'loss', merchandiseDelta: -saleAmount,
+          sobebraDelta: product.family === 'sobebra' ? -saleAmount : 0, otherDelta: product.family === 'sobebra' ? 0 : -saleAmount,
+          cashDelta: 0, momoDelta: 0, employeeDebt: 0, note: label,
+          lines: [{ productId: product.id, quantity: c.quantity, price: product.price, priceQuantity: product.priceQuantity ?? 1, stockUnit: 'bottle', pack: product.pack, casePrice: product.casePrice, amount: saleAmount }] });
+      }
+      product.stock -= c.quantity;
+      data.movements.push({ id: c.id, date: c.date, productId: product.id, quantity: -c.quantity, type: 'loss', note: label, recordedAt: now,
+        lossReason: c.reason, lossSource: c.source, managerId: c.source === 'counter' ? (profile.role === 'manager' ? profile.id : c.managerId) : undefined,
+        costAmount, saleAmount, createdBy: profile.id });
+      detail = `${product.name} · ${label} · −${c.quantity}`; break;
+    }
     case 'stock.reserve': {
       ensure(data.reserveVersion === 1, 'Installez la mise à jour du stock en réserve.');
       const p = command.payload; dateValid(p.date); integer(p.actual, 'Réserve');
@@ -423,6 +464,45 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
     case 'manager.inventory': {
       const p = command.payload; dateValid(p.date); integer(p.actual, 'Valeur comptée'); ensure(p.note.trim().length >= 3, 'Expliquez le comptage.');
       const managerId = profile.role === 'manager' ? profile.id : p.managerId; const expected = managerBalance(data, managerId).merchandise;
+      if (p.chargeShortage) {
+        // Validation administrateur : le compté devient le stock témoin du
+        // comptoir. Le théorique est déjà net des ventes du point (cash,
+        // Momo, manquants quotidiens et dettes serveuses déjà enregistrés)
+        // et des casses/fuites déclarées : seul l'écart nouveau, inexpliqué,
+        // sur le comptoir est imputé, jamais la réserve du promoteur.
+        ensure(profile.role === 'admin', 'Seul l’administrateur peut valider l’inventaire du comptoir et imputer un manquant au gérant.');
+        ensure(data.inventoryCycleVersion === 1, 'Installez la mise à jour « cycle d’inventaire » (fichier SQL complet) avant de valider un inventaire avec imputation.');
+        integer(p.actualSobebra ?? -1, 'Valeur Sobebra comptée'); integer(p.actualOther ?? -1, 'Valeur autres produits comptée');
+        ensure((p.actualSobebra || 0) + (p.actualOther || 0) === p.actual, 'La valeur comptée doit égaler Sobebra + autres produits.');
+        const fam = managerFamilyBalance(data, managerId);
+        ensure(fam.unallocated === 0, 'Répartissez d’abord le solde non classé entre Sobebra et autres produits.');
+        ensure(!data.managerInventories?.some(i => i.id === p.id), 'Inventaire déjà enregistré.');
+        if (p.employeeId) employeeOf(data, p.employeeId);
+        const gapSobebra = (p.actualSobebra || 0) - fam.sobebra;
+        const gapOther = (p.actualOther || 0) - fam.other;
+        const shortage = Math.max(0, -gapSobebra) + Math.max(0, -gapOther);
+        const surplus = Math.max(0, gapSobebra) + Math.max(0, gapOther);
+        let debtId: string | undefined;
+        if (shortage > 0) {
+          debtId = uid();
+          data.debts.push({ id: debtId, employeeId: p.employeeId || '', managerId, managerInventoryId: p.id, date: p.date,
+            kind: 'shortage', amount: shortage, balance: shortage,
+            note: `Manquant d’inventaire du comptoir · ${p.note}` });
+        }
+        data.managerLedger ||= [];
+        data.managerLedger.push({ id: uid(), managerId, date: p.date, kind: 'inventory_adjustment',
+          merchandiseDelta: gapSobebra + gapOther, sobebraDelta: gapSobebra, otherDelta: gapOther,
+          cashDelta: 0, momoDelta: 0, employeeDebt: shortage,
+          note: `Inventaire du comptoir validé · théorique ${expected} · compté ${p.actual}` +
+            (shortage ? ` · manquant nouveau ${shortage} imputé au gérant` : '') +
+            (surplus ? ` · surplus ${surplus} signalé, sans crédit` : '') + ` · ${p.note}` });
+        data.managerInventories ||= [];
+        data.managerInventories.push({ id: p.id, managerId, date: p.date, expected, actual: p.actual,
+          gap: p.actual - expected, note: p.note, expectedSobebra: fam.sobebra, expectedOther: fam.other,
+          actualSobebra: p.actualSobebra, actualOther: p.actualOther, shortage, surplus, debtId,
+          employeeId: p.employeeId, validated: true });
+        detail = p.note; break;
+      }
       data.managerInventories ||= []; data.managerInventories.push({ id: p.id, managerId, date: p.date, expected, actual: p.actual, gap: p.actual - expected, note: p.note }); detail = p.note; break;
     }
     case 'manager.reverse': {

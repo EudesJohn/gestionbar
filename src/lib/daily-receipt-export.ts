@@ -2,8 +2,9 @@ import type { Data, Profile } from '../types';
 import { attendanceLabels, attendanceRoster } from './attendance';
 import { summary } from './domain';
 import { dateLabel, fcfa } from './format';
+import { lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals } from './stock-display';
 
-export async function exportDailyReceipt(data: Data, date: string, manager: Profile) {
+export async function exportDailyReceipt(data: Data, date: string, manager: Profile, includeCosts = false) {
   const { jsPDF } = await import('jspdf');
   const { default: autoTable } = await import('jspdf-autotable');
   const pdf = new jsPDF({ orientation: 'landscape', format: 'a4' });
@@ -33,6 +34,17 @@ export async function exportDailyReceipt(data: Data, date: string, manager: Prof
   pdf.text(text('Le cash et le Momo ci-dessus sont les sommes réellement remises. La répartition par famille conserve le total.'), 14, y + 7);
   pdf.text(text('Les manquants sont à la charge de la serveuse. Les dettes clients servent au suivi et ne sont pas retenues sur son salaire.'), 14, y + 13);
   pdf.text(text('N’a pas travaillé : retenue de 1 000 FCFA par jour. Repos hebdomadaire : aucune retenue.'), 14, y + 19);
+  const losses = lossesInRange(data, date, date);
+  if (losses.length) {
+    const totalsLoss = lossTotals(losses);
+    autoTable(pdf, { startY: y + 26, head: [['Casses et fuites', 'Quantité', 'Motif', 'Source', 'Valeur de vente', ...(includeCosts ? ['Valeur d’achat'] : [])]],
+      body: losses.map(m => [text(data.products.find(p => p.id === m.productId)?.name || 'Produit'), String(Math.abs(m.quantity)),
+        text(m.lossReason ? lossReasonLabels[m.lossReason] : ''), text(m.lossSource ? lossSourceLabels[m.lossSource] : ''), money(m.saleAmount || 0),
+        ...(includeCosts ? [money(m.costAmount || 0)] : [])]),
+      foot: [[text('TOTAL — ni vente, ni manquant'), String(totalsLoss.quantity), '', '', money(totalsLoss.saleAmount), ...(includeCosts ? [money(totalsLoss.costAmount)] : [])]],
+      showFoot: 'lastPage', headStyles: { fillColor: [20, 61, 50] }, footStyles: { fillColor: [228, 239, 232], textColor: [20, 61, 50] }, styles: { fontSize: 8, cellPadding: 2 }, margin: { left: 14, right: 14, bottom: 20 } });
+    y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY - 26;
+  }
   const clients = sheets.flatMap(s => (s.clientCredits || []).map(c => [text(data.employees.find(e => e.id === s.employeeId)?.name || ''), text(c.client), text(c.contact), money(c.amount)]));
   if (clients.length) autoTable(pdf, { startY: y + 26, head: [['Serveuse', 'Client', 'Numéro', 'Montant dû']], body: clients, headStyles: { fillColor: [20, 61, 50] }, styles: { fontSize: 8, cellPadding: 2 }, margin: { left: 14, right: 14, bottom: 20 } });
   const pages = pdf.getNumberOfPages();

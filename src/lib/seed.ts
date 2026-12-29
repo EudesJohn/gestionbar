@@ -84,12 +84,16 @@ export function createDemoData(): Data {
   for (const e of modern.employees) if (modern.sheets.some(s=>s.employeeId===e.id&&s.date===date&&s.status==='validated')&&!modern.attendance!.some(a=>a.date===date&&a.employeeId===e.id)) modern.attendance!.push({id:uid(),employeeId:e.id,date,status:'worked',author:'demo-manager',createdAt:new Date().toISOString()});
   modern.correctionVersion = 1; modern.operations = [];
   modern.reserveVersion = 1;
+  modern.lossVersion = 1;
+  modern.inventoryCycleVersion = 1;
   for (const product of modern.products) product.reserveStock = product.stock;
   return modern;
 }
 export function upgradeDemoData(source:Data):Data {
   source = { ...source, correctionVersion: 1, operations: source.operations || [] };
   source=structuredClone(source);source.dailyReceiptVersion=1;source.dailyReceiptStartsOn||=today();source.dailyManagerPoints||=[];source.attendance||=[];
+  source.lossVersion = 1;
+  source.inventoryCycleVersion = 1;
   if (source.featureVersion===4 && source.reserveVersion!==1) {
     source.reserveVersion=1;
     for (const product of source.products) product.reserveStock=null;

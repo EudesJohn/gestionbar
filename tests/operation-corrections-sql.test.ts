@@ -167,6 +167,33 @@ describe.sequential('five-hour server correction window', () => {
     await remove(id);data=await snapshot();expect(data.attendance).toHaveLength(0);expect(data.sheets).toHaveLength(0);expect(data.managerLedger).toHaveLength(0);
   });
 
+
+  it('corrige une casse et annule un inventaire imputé avec sa dette dans les 5 h', async () => {
+    const pid=await product(),eid=await employee();
+    await command('manager.entrust',{id:randomUUID(),date,managerId:manager,note:'Remise inventaire',lines:[{productId:pid,quantity:48}]});
+    await user(manager);
+    const lossInput={id:randomUUID(),productId:pid,quantity:1,reason:'casse',source:'counter',date,note:''};
+    const loss=await command('stock.loss',lossInput);
+    let data=await snapshot();
+    expect(data.products.find(p=>p.id===pid)).toMatchObject({stock:239,reserveStock:192});
+    await edit(loss,{...lossInput,quantity:2});
+    data=await snapshot();
+    expect(data.products.find(p=>p.id===pid)).toMatchObject({stock:238,reserveStock:192});
+    expect(data.managerLedger.filter(e=>e.kind==='loss')).toMatchObject([{merchandiseDelta:-1000}]);
+    await user();
+    // Théorique Sobebra : 24000 - 1000 = 23000 ; compté 22000, manquant 1000.
+    const invInput={id:randomUUID(),managerId:manager,date,actual:22000,chargeShortage:true,actualSobebra:22000,actualOther:0,employeeId:eid,note:'Inventaire à corriger'};
+    const inv=await command('manager.inventory',invInput);
+    data=await snapshot();
+    expect(data.debts.filter(d=>d.managerInventoryId===invInput.id)).toMatchObject([{balance:1000,employeeId:eid}]);
+    await remove(inv);
+    data=await snapshot();
+    expect(data.debts.filter(d=>d.managerInventoryId===invInput.id)).toHaveLength(0);
+    expect(data.managerInventories.filter(i=>i.id===invInput.id)).toHaveLength(0);
+    expect(data.managerLedger.filter(e=>e.kind==='inventory_adjustment')).toHaveLength(0);
+    expect((await record(inv)).deleted).toBe(true);
+  });
+
   it('recalculates entrusted merchandise, family allocation, daily split, value inventory and deposit', async () => {
     const eid=await employee(),pid=await product(),stockId=randomUUID();
     const entrusted={id:stockId,date,managerId:manager,note:'Marchandise confiée',lines:[{productId:pid,quantity:100}]};

@@ -1,6 +1,7 @@
 import type { Data, Payroll, Sheet } from '../types';
 import { receivedValue, summary } from './domain';
 import { fcfa, dateLabel, monthLabel } from './format';
+import { lossReasonLabels, lossSourceLabels, lossesInRange } from './stock-display';
 export { exportReport } from './report-export';
 export { reportAggregates } from './reports';
 
@@ -18,5 +19,7 @@ export async function exportPayroll(data: Data, payroll: Payroll) {
 export function recap(data: Data, sheets: Sheet[], date: string) {
   const s = summary(sheets); const productReport = data.closures.find(closure => closure.date === date)?.productTotals || [];
   const productLines = productReport.length ? `\nQuantités totales vendues par boisson :\n${productReport.map(line => `• ${line.name} : ${line.sold} unité(s)${line.casesSold ? ` · ${line.casesSold} casier(s)` : ''} — ${fcfa(line.amount)}`).join('\n')}` : '';
-  return `${data.settings.barName} — ${dateLabel(date)}\n${data.pendingOperations ? 'PROVISOIRE — opérations locales à synchroniser.\n' : ''}Marchandise prise : ${fcfa(sheets.reduce((sum, sheet) => sum + receivedValue(sheet), 0))}\nVentes déclarées : ${fcfa(s.sales)}\nCash : ${fcfa(s.cash)}\nMobile Money : ${fcfa(s.momo)}\nTotal effectivement remis : ${fcfa(s.cash + s.momo)}\nDépenses : ${fcfa(s.expense)}\nManquants initiaux : ${fcfa(s.shortage)}\nCrédits clients initiaux : ${fcfa(s.credit)}${productLines}\n${sheets.length} prises / fiches enregistrées, dont ${sheets.filter(sheet => sheet.collectionStatus === 'pending').length} à pointer.\nLes remboursements et dépôts au promoteur sont suivis séparément.`;
+  const losses = lossesInRange(data, date, date);
+  const lossLines = losses.length ? `\nCasses et fuites (sans débit serveuse ni gérant) :\n${losses.map(m => `• ${data.products.find(p => p.id === m.productId)?.name || 'Produit'} : ${Math.abs(m.quantity)} — ${m.lossReason ? lossReasonLabels[m.lossReason] : ''} ${m.lossSource ? `(${lossSourceLabels[m.lossSource].toLowerCase()})` : ''} — valeur de vente ${fcfa(m.saleAmount || 0)}`).join('\n')}` : '';
+  return `${data.settings.barName} — ${dateLabel(date)}\n${data.pendingOperations ? 'PROVISOIRE — opérations locales à synchroniser.\n' : ''}Marchandise prise : ${fcfa(sheets.reduce((sum, sheet) => sum + receivedValue(sheet), 0))}\nVentes déclarées : ${fcfa(s.sales)}\nCash : ${fcfa(s.cash)}\nMobile Money : ${fcfa(s.momo)}\nTotal effectivement remis : ${fcfa(s.cash + s.momo)}\nDépenses : ${fcfa(s.expense)}\nManquants initiaux : ${fcfa(s.shortage)}\nCrédits clients initiaux : ${fcfa(s.credit)}${lossLines}${productLines}\n${sheets.length} prises / fiches enregistrées, dont ${sheets.filter(sheet => sheet.collectionStatus === 'pending').length} à pointer.\nLes remboursements et dépôts au promoteur sont suivis séparément.`;
 }

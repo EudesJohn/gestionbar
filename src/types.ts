@@ -40,11 +40,16 @@ export interface Sheet {
 export interface Debt {
   id: string; employeeId: string; date: string; kind: DebtKind;
   amount: number; balance: number; note: string; sheetId?: string;
+  managerId?: string; managerInventoryId?: string;
 }
 export interface Settlement { id: string; debtId: string; amount: number; date: string; method: 'cash' | 'momo' | 'payroll' | 'reversal'; note: string }
+export type LossReason = 'casse' | 'fuite';
+export type LossSource = 'reserve' | 'counter';
 export interface Movement {
   id: string; date: string; productId: string; quantity: number;
-  type: 'supply' | 'issue' | 'inventory' | 'reversal'; note: string; sheetId?: string; recordedAt?: string;
+  type: 'supply' | 'issue' | 'inventory' | 'reversal' | 'loss'; note: string; sheetId?: string; recordedAt?: string;
+  lossReason?: LossReason; lossSource?: LossSource; managerId?: string;
+  costAmount?: number; saleAmount?: number; createdBy?: string;
 }
 export interface Payroll {
   id: string; employeeId: string; month: string; base: number; bonus: number;
@@ -58,20 +63,22 @@ export interface DailyManagerPoint { id: string; managerId: string; date: string
 export interface DailyEmployeeInput { id: string; date: string; employeeId: string; status: AttendanceStatus; cash: number; momo: number; shortage: number; clientCredits: ClientCredit[] }
 export interface CustodyLine { productId: string; quantity: number; price: number; priceQuantity?: number; stockUnit: 'case' | 'bottle'; pack?: number; casePrice?: number | null; amount?: number }
 export interface ManagerEntry {
-  id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'collection' | 'deposit' | 'repayment' | 'reversal' | 'family_allocation';
+  id: string; managerId: string; date: string; kind: 'entrust' | 'sales' | 'collection' | 'deposit' | 'repayment' | 'reversal' | 'family_allocation' | 'loss' | 'inventory_adjustment';
   merchandiseDelta: number; cashDelta: number; momoDelta: number; employeeDebt: number;
   note: string; sheetId?: string; reversalOf?: string; lines?: CustodyLine[];
   sobebraDelta?: number; otherDelta?: number;
   reserveTracked?: boolean;
 }
-export interface ManagerInventory { id: string; managerId: string; date: string; expected: number; actual: number; gap: number; note: string }
+export interface ManagerInventory { id: string; managerId: string; date: string; expected: number; actual: number; gap: number; note: string;
+  expectedSobebra?: number; expectedOther?: number; actualSobebra?: number; actualOther?: number;
+  shortage?: number; surplus?: number; debtId?: string; employeeId?: string; validated?: boolean }
 export interface Settings {
   barName: string; location: string; shortageAlert: number; debtLimit: number;
   advanceLimit: number; deductionCap: number; creditAllowed: boolean;
   paymentDelayDays?: number;
 }
 export interface StockReceipt { id: string; productId: string; date: string; quantity: number; purchaseAmount: number; supplier: string; reference: string; cost: number; price: number; priceQuantity?: number; createdAt: string }
-export interface InventoryLine { productId: string; opening: number; supplies: number; counted: number; sold: number; declared: number; gap: number; cost: number; price: number; priceQuantity?: number; openingAt: string;previousStock?:number;baselineQuantity?:number }
+export interface InventoryLine { productId: string; opening: number; supplies: number; losses?: number; counted: number; sold: number; declared: number; gap: number; cost: number; price: number; priceQuantity?: number; openingAt: string;previousStock?:number;baselineQuantity?:number }
 export interface Inventory { id: string; date: string; kind: 'initial' | 'periodic'; note: string; createdAt: string; lines: InventoryLine[] }
 export interface InventoryBaseline { productId: string; quantity: number; at: string }
 export interface Punishment { id: string; employeeId: string; date: string; kind: 'warning' | 'fine' | 'suspension'; reason: string; amount: number; month: string; startsOn?: string; endsOn?: string; status: 'proposed' | 'validated' | 'cancelled'; author: string; createdAt: string; validatedBy?: string; validatedAt?: string; cancellationReason?: string; cancelledBy?: string; cancelledAt?: string; debtId?: string }
@@ -88,6 +95,8 @@ export interface Payslip { id: string; number: string; periodId: string; previou
 export interface Data {
   correctionVersion?: number;
   reserveVersion?: number;
+  lossVersion?: number;
+  inventoryCycleVersion?: number;
   operations?: OperationRecord[];
   payslipArchives?: Payslip[];
   securityVersion?: number;
@@ -129,6 +138,7 @@ export type Command =
   | { type: 'stock.supply'; payload: { id?:string;productId: string; quantity: number; note: string; date: string; purchaseAmount?: number; supplier?: string; reference?: string } }
   | { type: 'stock.inventory'; payload: { productId: string; actual: number; note: string; date: string } }
   | { type: 'stock.reserve'; payload: { productId: string; actual: number; note: string; date: string } }
+  | { type: 'stock.loss'; payload: { id: string; productId: string; quantity: number; reason: LossReason; source: LossSource; managerId?: string; note: string; date: string } }
   | { type: 'inventory.record'; payload: { id: string; date: string; kind: Inventory['kind']; note: string; lines: { productId: string; actual: number }[] } }
   | {type:'stock.receipt.reverse'|'inventory.reverse';payload:{id:string;reason:string}}
   | { type: 'punishment.propose'; payload: Omit<Punishment, 'status' | 'author' | 'createdAt'> }
@@ -154,7 +164,8 @@ export type CustodyCommand =
   | { type: 'manager.allocate'; payload: { id: string; managerId: string; date: string; expected: number; sobebra: number; other: number; note: string } }
   | { type: 'manager.entrust'; payload: { id: string; managerId: string; date: string; lines: { productId: string; quantity: number }[]; note: string } }
   | { type: 'manager.deposit'; payload: { id: string; managerId: string; date: string; amount: number; method: 'cash' | 'momo'; note: string } }
-  | { type: 'manager.inventory'; payload: { id: string; managerId: string; date: string; actual: number; note: string } }
+  | { type: 'manager.inventory'; payload: { id: string; managerId: string; date: string; actual: number; note: string;
+      chargeShortage?: boolean; actualSobebra?: number; actualOther?: number; employeeId?: string } }
   | { type: 'manager.reverse'; payload: { id: string; reason: string } };
 export interface DebtReference { sheetId: string;punishmentId?:string; kind: DebtKind; amount: number; note: string; index: number }
 export interface SheetCollection { employeeId: string; managerId?: string; cash: number; momo: number; expense: number; expenseNote: string; clientCredits: ClientCredit[] }

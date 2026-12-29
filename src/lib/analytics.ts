@@ -88,7 +88,8 @@ export function currentDebtDistribution(data: Data) {
   return (['shortage', 'credit', 'advance', 'other'] as const).map(kind => ({ kind, value: data.debts.filter(debt => debt.kind === kind).reduce((sum, debt) => sum + debt.balance, 0) }));
 }
 export function stockCoverage(data: Data) {
-  return [...data.products].sort((a, b) => a.stock / Math.max(a.threshold, 1) - b.stock / Math.max(b.threshold, 1)).slice(0, 7);
+  const available = (p: Data['products'][number]) => data.reserveVersion === 1 && p.reserveStock != null ? p.reserveStock : p.stock;
+  return [...data.products].sort((a, b) => available(a) / Math.max(a.threshold, 1) - available(b) / Math.max(b.threshold, 1)).slice(0, 7);
 }
 export const percentage = (value: number) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(value) + ' %';
 export const shortAmount = (value: number) => new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 }).format(value);

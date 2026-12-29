@@ -5,11 +5,12 @@ import { reportAggregates, sumReportRows } from './reports';
 import type { ReportAggregate } from './reports';
 import { dateLabel } from './format';
 import { attendanceLabels, attendanceRoster } from './attendance';
+import { lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals } from './stock-display';
 
 type Cell = string | number;
 export interface ReportSection { title: string; headers: string[]; rows: Cell[][]; total?: Cell[] }
 export interface ReportOptions { from: string; to: string; title?: string; scope?: string; includeCosts?: boolean }
-const kindLabels = { entrust: 'Marchandise confiée', sales: 'Produits pris / vente', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Remboursement', reversal: 'Annulation', family_allocation: 'Répartition Sobebra / autres' };
+const kindLabels = { loss: 'Casse / fuite au comptoir', entrust: 'Marchandise confiée', sales: 'Produits pris / vente', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Remboursement', reversal: 'Annulation', family_allocation: 'Répartition Sobebra / autres', inventory_adjustment: 'Inventaire du comptoir validé' };
 const debtLabels = { shortage: 'Manquant', credit: 'Crédit client', advance: 'Avance', other: 'Autre retenue' };
 
 export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profile[], range: ReportOptions): ReportSection[] {
@@ -27,6 +28,10 @@ export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profi
     ['Cash rapporté (FCFA)', totals.cash], ['Mobile Money rapporté (FCFA)', totals.momo], ['Total effectivement rapporté (FCFA)', totals.cash + totals.momo],
     ['Dépenses justifiées (FCFA)', totals.expense], ['Crédits clients initiaux (FCFA)', totals.credit], ['Manquants initiaux (FCFA)', totals.shortage],
     ['Marchandise confiée, nette des annulations (FCFA)', overall.entrusted], ['Dépôts au promoteur, nets des annulations (FCFA)', overall.deposits], ['Remboursements sur les comptes gérants (FCFA)', overall.repayments],
+    ['Casses et fuites — déclarations', lossTotals(lossesInRange(data, range.from, range.to)).count],
+    ['Casses et fuites — quantité (bouteilles / unités)', lossTotals(lossesInRange(data, range.from, range.to)).quantity],
+    ['Casses et fuites — valeur de vente (FCFA, hors ventes et hors dépenses)', lossTotals(lossesInRange(data, range.from, range.to)).saleAmount],
+    ...(range.includeCosts ? [['Casses et fuites — valeur d’achat (FCFA)', lossTotals(lossesInRange(data, range.from, range.to)).costAmount] as Cell[]] : []),
   ] }];
   const attendance = (data.attendance || []).filter(a => inRange(a.date));
   if (attendance.length) {
@@ -56,6 +61,12 @@ export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profi
   }), total: ['TOTAL', '', '', sheets.length, sheets.reduce((n, s) => n + receivedValue(s), 0), totals.cash, totals.momo, totals.cash + totals.momo, totals.expense, totals.credit, totals.shortage, ''] });
   const expenses = sheets.filter(s => s.expense > 0).map(s => [s.date, employeeName(s.employeeId), managerName(s.managerId), s.expenseNote, s.expense]);
   sections.push({ title: 'Dépenses et justificatifs', headers: ['Date', 'Serveuse', 'Gérant', 'Justificatif', 'Montant'], rows: expenses, total: ['TOTAL', '', '', '', sum(expenses, 4)] });
+  const lossRows = lossesInRange(data, range.from, range.to).map(m => [m.date, data.products.find(p => p.id === m.productId)?.name || 'Produit archivé', Math.abs(m.quantity),
+    m.lossReason ? lossReasonLabels[m.lossReason] : '', m.lossSource ? lossSourceLabels[m.lossSource] : '',
+    m.lossSource === 'counter' ? managerName(m.managerId) : '—', m.saleAmount || 0,
+    ...(range.includeCosts ? [m.costAmount || 0] : []), m.note]);
+  sections.push({ title: 'Casses et fuites', headers: ['Date', 'Produit', 'Quantité', 'Motif', 'Source', 'Gérant (comptoir)', 'Valeur de vente', ...(range.includeCosts ? ['Valeur d’achat'] : []), 'Précision'],
+    rows: lossRows, total: ['TOTAL', '', sum(lossRows, 2), '', '', '', sum(lossRows, 6), ...(range.includeCosts ? [sum(lossRows, 7)] : []), 'Ni vente, ni dépense en espèces, ni manquant de serveuse'] });
   const clients = sheets.flatMap(s => (s.clientCredits?.length ? s.clientCredits : s.credit ? [{ client: s.client, contact: '', amount: s.credit }] : []).map(c => [s.date, employeeName(s.employeeId), managerName(s.managerId), c.client, c.contact, c.amount]));
   sections.push({ title: 'Détail de tous les clients à crédit', headers: ['Date', 'Serveuse', 'Gérant', 'Client', 'Contact', 'Montant initial'], rows: clients, total: ['TOTAL', '', '', '', '', sum(clients, 5)] });
   const debts = data.debts.filter(d => inRange(d.date)).map(d => [d.date, employeeName(d.employeeId), managerName(data.sheets.find(s => s.id === d.sheetId)?.managerId), debtLabels[d.kind], d.note, d.amount, d.balance]);
@@ -73,8 +84,8 @@ export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profi
      return [managerName(id), ...start, ...end, end[0] + end[3] + end[4]];
   });
    sections.push({ title: 'Soldes gérants au début et à la fin de la période', headers: ['Gérant', 'Marchandise début', 'Sobebra début', 'Autres produits début', 'Cash début', 'Momo début', 'Marchandise fin', 'Sobebra fin', 'Autres produits fin', 'Cash fin', 'Momo fin', 'Valeur totale fin'], rows: balances, total: ['TOTAL', ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(i => sum(balances, i))] });
-  const custody = ledger.flatMap(l => (l.lines || []).map(line => { const sign=l.kind==='reversal'?-1:1;return [l.date, managerName(l.managerId), kindLabels[l.kind], data.products.find(p => p.id === line.productId)?.name || 'Produit archivé', sign*line.quantity, line.stockUnit === 'case' ? 'Casiers' : 'Bouteilles / unités', line.price, line.priceQuantity || 1, line.casePrice || '', sign*(line.amount ?? line.quantity * line.price)]; }));
-  sections.push({ title: 'Détail des marchandises confiées et écritures inverses', headers: ['Date', 'Gérant', 'Opération', 'Produit', 'Quantité signée', 'Unité conservée', 'Prix du tarif', 'Quantité du tarif', 'Prix casier', 'Valeur signée de la ligne'], rows: custody,total:['TOTAL NET','','','','','','','','',sum(custody,9)] });
+  const custody = ledger.flatMap(l => (l.lines || []).map(line => { const sign=l.kind==='reversal'||l.kind==='loss'?-1:1;return [l.date, managerName(l.managerId), kindLabels[l.kind], data.products.find(p => p.id === line.productId)?.name || 'Produit archivé', sign*line.quantity, line.stockUnit === 'case' ? 'Casiers' : 'Bouteilles / unités', line.price, line.priceQuantity || 1, line.casePrice || '', sign*(line.amount ?? line.quantity * line.price)]; }));
+  sections.push({ title: 'Détail des marchandises confiées, casses au comptoir et écritures inverses', headers: ['Date', 'Gérant', 'Opération', 'Produit', 'Quantité signée', 'Unité conservée', 'Prix du tarif', 'Quantité du tarif', 'Prix casier', 'Valeur signée de la ligne'], rows: custody,total:['TOTAL NET','','','','','','','','',sum(custody,9)] });
   const inventories = data.managerInventories.filter(i => inRange(i.date)).map(i => [i.date, managerName(i.managerId), i.expected, i.actual, i.gap, i.note]);
   sections.push({ title: 'Comptages en valeur des gérants', headers: ['Date', 'Gérant', 'Valeur attendue', 'Valeur comptée', 'Écart', 'Observation'], rows: inventories, total: ['TOTAL', '', sum(inventories, 2), sum(inventories, 3), sum(inventories, 4), ''] });
   const products = declaredProductSales(data, range.from, range.to).map(l => [l.date || '', data.products.find(p => p.id === l.productId)?.name || 'Produit archivé', l.sold, l.casesSold || 0, l.price, l.priceQuantity || 1, l.casePrice || '', lineAmount(l), ...(range.includeCosts ? [productCostAmount(l), lineAmount(l) - productCostAmount(l)] : [])]);
@@ -100,6 +111,7 @@ export async function exportReport(data: Data, sheets: Sheet[], format: 'pdf' | 
     'Les montants globaux désignent la marchandise prise. Les quantités par produit proviennent des fiches détaillées ou du rapport quotidien complété au point.',
     'Crédits et manquants = montants initiaux. Les soldes de dette sont ceux au moment de l’export. Les règlements et dépôts sont séparés des ventes.',
     'Les soldes des gérants incluent leur historique jusqu’aux bornes indiquées. Les remises et dépôts ne sont pas attribués à une serveuse individuelle.',
+    'Casses et fuites : stock déduit à la source (réserve ou comptoir), sans débit de serveuse ni de gérant. Elles ne sont ni des ventes ni des dépenses en espèces et ne figurent pas dans les quantités vendues.',
     `Édité le ${dateLabel(new Date().toISOString(), { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.`,
   ];
   const filename = `comptoir-${period}`.replace(/[<>:"/\\|?*]/g, '-');

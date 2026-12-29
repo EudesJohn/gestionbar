@@ -9,6 +9,7 @@ import { exportDailyReceipt } from '../lib/daily-receipt-export';
 import type { AttendanceStatus, ClientCredit } from '../types';
 import { Badge, Button, ErrorMessage, Field, FormFooter, Input, Modal, Select } from './ui';
 import { DailyPointForm } from './DailyPointForm';
+import { LossSection } from './StockLoss';
 import { busyProblem, closedDayProblem, creditProblems, managerStockProblems } from '../lib/action-feedback';
 import type { ActionProblem } from '../lib/action-feedback';
 
@@ -109,7 +110,7 @@ export function DailyReceiptPoint({ date, close, notify, initialManagerId }: Pro
   const download = async () => {
     setBusy(true); setError('');
     try {
-      await exportDailyReceipt(data, date, managers.find(p => p.id === managerId)!);
+      await exportDailyReceipt(data, date, managers.find(p => p.id === managerId)!, profile?.role === 'admin');
       notify('La fiche journalière PDF a été téléchargée.');
     } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
   };
@@ -131,6 +132,7 @@ export function DailyReceiptPoint({ date, close, notify, initialManagerId }: Pro
         <div className="table-scroll"><table><thead><tr><th>Serveuse</th><th>Situation</th><th>Cash remis</th><th>Momo</th><th>Manquant</th><th>Dettes clients</th><th>Total déclaré</th></tr></thead><tbody>{rows.map(row => <tr key={row.employee.id}><td>{row.employee.name}</td><td>{row.attendance ? attendanceLabels[row.attendance.status] : 'À renseigner'}{!row.complete && <Badge tone="orange">Incomplet</Badge>}</td><td>{fcfa(row.totals.cash)}</td><td>{fcfa(row.totals.momo)}</td><td>{fcfa(row.totals.shortage)}</td><td>{fcfa(row.totals.credit)}</td><td>{fcfa(row.totals.sales)}</td></tr>)}</tbody><tfoot><tr><td>TOTAL</td><td /><td>{fcfa(totals.cash)}</td><td>{fcfa(totals.momo)}</td><td>{fcfa(totals.shortage)}</td><td>{fcfa(totals.credit)}</td><td>{fcfa(total)}</td></tr></tfoot></table></div>
         {missing.length > 0 && <p className="form-error" role="alert">À renseigner : {missing.map(row => row.employee.name).join(', ')}. Utilisez « Enregistrer le point d’une serveuse ».</p>}
         <ErrorMessage error={stockError} problems={stockProblems} />
+        <LossSection date={date} managerId={managerId} notify={notify} readOnly={!!point || data.closures.some(c => c.date === date)} />
         {point ? <div className="success-box"><Check size={18} /> Point de ce gérant validé. Les montants sont verrouillés.</div> : <Field label="Autres produits vendus (FCFA)" hint="Après le comptage, indiquez la valeur des autres produits vendus. Mettez 0 s’il n’y en a pas."><Input {...amounts} max={total} value={other} onChange={e => setOther(e.target.value)} required /></Field>}
         <div className="mini-totals"><span>Sobebra<strong>{fcfa(total - otherValue)}</strong></span><span>Autres produits<strong>{fcfa(otherValue)}</strong></span><span>Total de la journée<strong>{fcfa(total)}</strong></span></div>
         <p className="form-note">La répartition conserve le total et les sommes remises en cash et Momo. À la validation, elle diminue les deux comptes de marchandises du gérant.</p>

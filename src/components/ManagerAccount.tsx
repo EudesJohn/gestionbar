@@ -7,6 +7,8 @@ import { dateLabel, fcfa, money, today, uid } from '../lib/format';
 import type { Command, CustodyLine } from '../types';
 import { Badge, Button, Empty, ErrorMessage, Field, FormFooter, Input, Modal, PageTitle, SectionTitle, Select, Stat } from './ui';
 import { custodyValue,priceLabel,quantityLabel } from '../lib/business';
+import { stockBreakdownText } from '../lib/stock-display';
+import { theoreticalValues, inventoryGap } from '../lib/inventory-cycle';
 import { QuantityInput } from './BottleStockPages';
 import { CreateAccount } from './AccountsPanel';
 import { ManagerStockSummary } from './ManagerStockSummary';
@@ -15,7 +17,7 @@ import { demoProblem, noManagerProblem, productLineProblem, synchronizationProbl
 import type { ActionProblem } from '../lib/action-feedback';
 
 const amountInput = { type: 'number', min: 0, max: 1000000000, step: 1, inputMode: 'numeric' } as const;
-const labels = { entrust: 'Marchandise confiée', sales: 'Produits pris / fiche serveuse', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse', family_allocation: 'Répartition par famille' };
+const labels = { loss: 'Casse / fuite au comptoir', entrust: 'Marchandise confiée', sales: 'Produits pris / fiche serveuse', collection: 'Point de la journée', deposit: 'Dépôt au promoteur', repayment: 'Dette remboursée', reversal: 'Écriture inverse', family_allocation: 'Répartition par famille', inventory_adjustment: 'Inventaire du comptoir validé' };
 
 function custodyDetail(line: CustodyLine) {
   if (line.stockUnit === 'case') return `${line.quantity} casier(s) × ${fcfa(line.price)}`;
@@ -111,9 +113,10 @@ function AllocateFamily({ managerId, close, notify }: { managerId: string; close
 }
 
 function ManagerOperation({ type, managerId, close, notify }: { type: 'entrust' | 'deposit' | 'inventory'; managerId: string; close: () => void; notify: (message: string) => void }) {
-  const { data, execute } = useStore();
+  const { data, execute, profile } = useStore();
   const [lines, setLines] = useState<{ productId: string; quantity: number }[]>([]);
   const [value, setValue] = useState(0); const [method, setMethod] = useState<'cash' | 'momo'>('cash'); const [note, setNote] = useState('');
+  const [actualSobebra, setActualSobebra] = useState(0); const [actualOther, setActualOther] = useState(0); const [employeeId, setEmployeeId] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const balance = managerBalance(data, managerId);
   const availableProducts = data.products.filter(product=>data.reserveVersion===1?(product.reserveStock??0)>0:product.stock>0);
@@ -132,28 +135,47 @@ function ManagerOperation({ type, managerId, close, notify }: { type: 'entrust' 
   return <Modal title={type === 'entrust' ? 'Confier des casiers au gérant' : type === 'deposit' ? 'Dépôt au promoteur' : 'Inventaire du comptoir en valeur'} description={type === 'entrust' ? data.reserveVersion===1?'La remise sort de la réserve et rejoint le compte du gérant au prix de vente. Elle ne constitue pas une vente.':data.featureVersion === 4 ? 'Responsabilité calculée au prix de vente. Les quantités restent dans le stock physique du bar jusqu’à leur vente ou au prochain comptage.' : 'Valeur calculée au prix de vente. La marchandise sort du stock central une seule fois.' : type === 'deposit' ? 'Argent déjà encaissé, effectivement remis ou transféré au promoteur.' : 'Saisissez la valeur de vente de la marchandise réellement restante.'} onClose={() => !busy && close()} wide={type === 'entrust'}>
     <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try {
       const shared = { id: uid(), managerId, date: today(), note };
-      const command: Command = type === 'entrust' ? { type: 'manager.entrust', payload: { ...shared, lines } } : type === 'deposit' ? { type: 'manager.deposit', payload: { ...shared, amount: value, method } } : { type: 'manager.inventory', payload: { ...shared, actual: value } };
+      const command: Command = type === 'entrust' ? { type: 'manager.entrust', payload: { ...shared, lines } } : type === 'deposit' ? { type: 'manager.deposit', payload: { ...shared, amount: value, method } } : { type: 'manager.inventory', payload: profile?.role === 'admin' && data.inventoryCycleVersion === 1 ? { ...shared, actual: actualSobebra + actualOther, chargeShortage: true, actualSobebra, actualOther, employeeId: employeeId || undefined } : { ...shared, actual: value } };
       const result = await execute(command); notify(result === 'queued' ? 'Opération conservée en attente de confirmation.' : 'Compte du gérant mis à jour.'); close();
     } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}>
       <div className="modal-body">
         {type === 'entrust' ? <>
           {lines.map((line, i) => <div className="form-grid" key={i}>
-            <Field label={`Produit ${i + 1}`}><Select value={line.productId} required onChange={e => setLines(rows => rows.map((r, n) => n === i ? { ...r, productId: e.target.value } : r))}>{data.products.filter(p => p.id === line.productId || !lines.some(l => l.productId === p.id)).map(p => <option value={p.id} key={p.id}>{p.name} · {data.featureVersion===4?quantityLabel(p):`${fcfa(p.price * (p.stockUnit === 'case' ? 1 : p.pack))} / casier`}</option>)}</Select></Field>
+            <Field label={`Produit ${i + 1}`}><Select value={line.productId} required onChange={e => setLines(rows => rows.map((r, n) => n === i ? { ...r, productId: e.target.value } : r))}>{data.products.filter(p => p.id === line.productId || !lines.some(l => l.productId === p.id)).map(p => <option value={p.id} key={p.id}>{p.name} · {data.featureVersion===4?stockBreakdownText(p, data.reserveVersion):`${fcfa(p.price * (p.stockUnit === 'case' ? 1 : p.pack))} / casier`}</option>)}</Select></Field>
             {data.featureVersion===4?<QuantityInput product={data.products.find(p=>p.id===line.productId)!} value={line.quantity} label={`Remise ${i+1}`} onChange={quantity=>setLines(rows=>rows.map((r,n)=>n===i?{...r,quantity}:r))}/>:<Field label={`Nombre de casiers ${i + 1}`}><Input {...amountInput} min={1} max={100000} value={line.quantity} onChange={e => setLines(rows => rows.map((r, n) => n === i ? { ...r, quantity: Number(e.target.value) } : r))} required /></Field>}
-            {data.reserveVersion===1&&<small>Réserve disponible : {data.products.find(p=>p.id===line.productId)?.reserveStock==null?'à compter':quantityLabel(data.products.find(p=>p.id===line.productId)!,data.products.find(p=>p.id===line.productId)!.reserveStock!)}</small>}
+            {data.reserveVersion===1&&data.products.find(p=>p.id===line.productId)&&<small>{stockBreakdownText(data.products.find(p=>p.id===line.productId)!, data.reserveVersion)}</small>}
           </div>)}
           <Button type="button" variant="secondary" icon={Plus} blocked={addProductProblem} onClick={() => { const p = availableProducts.find(p => !lines.some(l => l.productId === p.id)); if (p) setLines(rows => [...rows, { productId: p.id, quantity: 1 }]); }}>Ajouter un produit à confier</Button>
           {!!lines.length && <Button type="button" variant="ghost" onClick={() => setLines(rows => rows.slice(0, -1))}>Retirer la dernière ligne</Button>}
           <div className="calculation-result"><span>Valeur ajoutée au compte du gérant</span><strong>{fcfa(total)}</strong></div>
         </> : <>
-          <div className="mini-totals"><span>{type === 'inventory' ? 'Marchandise attendue' : 'Cash disponible'}<strong>{fcfa(type === 'inventory' ? balance.merchandise : balance.cash)}</strong></span>{type === 'deposit' && <span>Momo disponible<strong>{fcfa(balance.momo)}</strong></span>}</div>
+          <div className="mini-totals"><span>{type === 'inventory' ? 'Théorique du comptoir' : 'Cash disponible'}<strong>{fcfa(type === 'inventory' ? balance.merchandise : balance.cash)}</strong></span>{type === 'deposit' && <span>Momo disponible<strong>{fcfa(balance.momo)}</strong></span>}</div>
+          {type === 'inventory' && (() => { const fam = managerFamilyBalance(data, managerId); const values = theoreticalValues(data);
+            const gap = inventoryGap({ sobebra: fam.sobebra, other: fam.other, total: fam.merchandise }, actualSobebra, actualOther);
+            return <><div className="mini-totals">
+              <span>Théorique comptoir Sobebra<strong>{fcfa(fam.sobebra)}</strong></span>
+              <span>Théorique comptoir autres produits<strong>{fcfa(fam.other)}</strong></span>
+              <span>Théorique total du bar (réserve + comptoir)<strong>{fcfa(values.total.total)} · Sobebra {fcfa(values.total.sobebra)} · autres {fcfa(values.total.other)}</strong></span>
+              <span>Théorique réserve du promoteur (jamais imputée au gérant)<strong>{values.reserve ? `${fcfa(values.reserve.total)} · Sobebra ${fcfa(values.reserve.sobebra)} · autres ${fcfa(values.reserve.other)}` : 'Répartition à compter'}</strong></span>
+            </div>
+            <p className="form-note">Le théorique du comptoir est déjà net des ventes des points validés (cash, Momo, manquants quotidiens et dettes serveuses déjà enregistrés) et des casses/fuites déclarées : seul un manquant nouveau, inexpliqué, sera imputé. Comptez les bouteilles pleines du comptoir (frigo et comptoir), en valeur de vente par famille.</p>
+            {profile?.role === 'admin' && data.inventoryCycleVersion === 1 ? <>
+              <div className="form-grid">
+                <Field label="Valeur Sobebra réellement comptée (FCFA)"><Input {...amountInput} value={actualSobebra} onChange={e => setActualSobebra(Number(e.target.value))} required /></Field>
+                <Field label="Valeur autres produits réellement comptée (FCFA)"><Input {...amountInput} value={actualOther} onChange={e => setActualOther(Number(e.target.value))} required /></Field>
+              </div>
+              <Field label="Fiche de paie du gérant (si le gérant figure dans le personnel)"><Select value={employeeId} onChange={e => setEmployeeId(e.target.value)}><option value="">Aucune fiche rattachée : dette visible sur le compte du gérant</option>{data.employees.filter(e => e.status === 'active').map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</Select></Field>
+              <div className="calculation-result"><span>{gap.shortage ? `Manquant nouveau imputé au gérant${employeeId ? ' et repris en retenue sur sa fiche de paie' : ''}` : gap.surplus ? 'Surplus signalé, sans crédit automatique' : 'Aucun écart'}</span><strong>{fcfa(gap.shortage || gap.surplus)}</strong></div>
+              <p className="form-note">En validant, le compté devient le nouveau stock témoin du comptoir. Un surplus n’est pas crédité en argent ; la marchandise comptée reste sous la responsabilité du gérant.</p>
+            </> : <p className="form-note">{profile?.role === 'admin' ? 'Installez la mise à jour « cycle d’inventaire » pour valider avec imputation du manquant nouveau.' : 'Votre comptage sera enregistré ; seul l’administrateur peut le valider et imputer un manquant nouveau.'}</p>}
+            </>; })()}
           {type === 'deposit' && <Field label="Mode du dépôt"><Select value={method} onChange={e => setMethod(e.target.value as 'cash' | 'momo')}><option value="cash">Cash</option><option value="momo">Mobile Money</option></Select></Field>}
-          <Field label={type === 'inventory' ? 'Valeur de vente réellement comptée (FCFA)' : 'Montant effectivement déposé (FCFA)'}><Input {...amountInput} min={type === 'deposit' ? 1 : 0} value={value} onChange={e => setValue(Number(e.target.value))} required /></Field>
-          {type === 'inventory' && <div className="calculation-result"><span>Écart de valeur</span><strong>{fcfa(value - balance.merchandise)}</strong></div>}
+          {!(type === 'inventory' && profile?.role === 'admin' && data.inventoryCycleVersion === 1) && <Field label={type === 'inventory' ? 'Valeur de vente réellement comptée (FCFA)' : 'Montant effectivement déposé (FCFA)'}><Input {...amountInput} min={type === 'deposit' ? 1 : 0} value={value} onChange={e => setValue(Number(e.target.value))} required /></Field>}
+          {type === 'inventory' && !(profile?.role === 'admin' && data.inventoryCycleVersion === 1) && <div className="calculation-result"><span>Écart de valeur</span><strong>{fcfa(value - balance.merchandise)}</strong></div>}
         </>}
         <Field label={type === 'deposit' ? 'Référence / destinataire du dépôt' : 'Référence / observation'}><Input value={note} onChange={e => setNote(e.target.value)} minLength={3} required placeholder="Une référence claire pour conserver la preuve" /></Field>
         <ErrorMessage error={error} />
-      </div><FormFooter busy={busy} blocked={operationBlockers} onClose={close} label={type === 'inventory' ? 'Enregistrer le comptage' : 'Valider l’opération'} />
+      </div><FormFooter busy={busy} blocked={operationBlockers} onClose={close} label={type === 'inventory' ? (profile?.role === 'admin' && data.inventoryCycleVersion === 1 ? 'Valider l’inventaire du comptoir' : 'Enregistrer le comptage') : 'Valider l’opération'} />
     </form>
   </Modal>;
 }

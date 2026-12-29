@@ -33,7 +33,9 @@ test('nine delivered cases leave the reserve when entrusted and keep the whole-b
   const row=page.getByRole('row').filter({hasText:'Castel réserve'});
   await expect(row.locator('td').nth(1)).toContainText('0 casiers 0 bouteilles');
   await expect(row.locator('td').nth(2)).toHaveText('9 casiers 0 bouteilles');
-  await expect(row.locator('td').nth(3)).toHaveText('9 casiers 0 bouteilles');
+  await expect(row.locator('td').nth(3)).toContainText('9 casiers 0 bouteilles');
+  await expect(row.locator('td').nth(3)).toContainText('0 + 216 = 216');
+  await expect(row).toContainText('Réserve vide');
 });
 
 test('stock values lead the dashboard and follow the selected manager into the account', async ({ page }) => {
@@ -91,12 +93,13 @@ test('sold and remaining quantities appear at the top without prices on both scr
   await expect(page.getByRole('heading', { name: 'Bonjour, Eudes' })).toBeVisible();
   const detail = page.getByRole('region', { name: 'Produits vendus et stock restant', exact: true });
   await expect(detail).toBeVisible();
-  await expect(detail).toContainText('réserve et tous les comptoirs');
-  const products = detail.getByRole('table', { name: 'Quantités vendues et restantes par produit', exact: true });
+  await expect(detail).toContainText('Disponible en réserve, confié au comptoir, total physique');
+  await expect(detail).toContainText('Casses et fuites');
+  const products = detail.getByRole('table', { name: 'Quantités vendues, casses et stock restant par produit', exact: true });
   const beer = products.getByRole('row').filter({ hasText: 'Beaufort' });
   await expect(beer.locator('td').nth(1)).toContainText('178 bouteilles');
-  await expect(beer.locator('td').nth(2)).toContainText('7 casiers 18 bouteilles');
-  await expect(beer.locator('td').nth(2)).toContainText('186 bouteilles');
+  await expect(beer.locator('td').nth(3)).toContainText('Disponible en réserve : 7 casiers 18 bouteilles');
+  await expect(beer.locator('td').nth(3)).toContainText('186 + 0 = 186 bouteilles');
   await expect(detail).not.toContainText('FCFA');
   await expect(detail.getByRole('columnheader', { name: /prix|valeur/i })).toHaveCount(0);
   const tableBox = await detail.boundingBox();
@@ -139,7 +142,7 @@ test('quantity periods include custom start and end dates, preserve current stoc
   const period = detail.getByLabel('Période des quantités', { exact: true });
   const date = detail.getByLabel('Date des quantités', { exact: true });
   const row = detail.getByRole('table').getByRole('row').filter({ hasText: 'Beaufort' });
-  const remaining = '7 casiers 18 bouteilles186 bouteilles au total';
+  const remaining = 'Disponible en réserve : 7 casiers 18 bouteilles';
   await date.fill('2026-10-07');
   await expect(period).toHaveValue('day');
   await expect(row.locator('td').nth(1)).toContainText('7 bouteilles au total');
@@ -147,20 +150,20 @@ test('quantity periods include custom start and end dates, preserve current stoc
   await period.selectOption('week');
   await expect(row.locator('td').nth(1)).toContainText('21 bouteilles au total');
   await expect(detail.locator('.stock-quantity-notice')).toContainText('6 octobre 2026');
-  await expect(row.locator('td').nth(2)).toHaveText(remaining);
+  await expect(row.locator('td').nth(3)).toContainText(remaining);
   await period.selectOption('month');
   await expect(row.locator('td').nth(1)).toContainText('36 bouteilles au total');
   await date.fill('2026-11-01');
   await expect(row.locator('td').nth(1)).toContainText('19 bouteilles au total');
   await expect(detail.locator('.stock-quantity-notice')).toHaveCount(0);
-  await expect(row.locator('td').nth(2)).toHaveText(remaining);
+  await expect(row.locator('td').nth(3)).toContainText(remaining);
   await period.selectOption('custom');
   const start = detail.getByLabel('Date de début', { exact: true });
   const end = detail.getByLabel('Date de fin', { exact: true });
   await start.fill('2026-10-05');
   await end.fill('2026-10-09');
   await expect(row.locator('td').nth(1)).toContainText('21 bouteilles au total');
-  await expect(row.locator('td').nth(2)).toHaveText(remaining);
+  await expect(row.locator('td').nth(3)).toContainText(remaining);
   await start.fill('2026-10-07');
   await end.fill('2026-10-07');
   await expect(row.locator('td').nth(1)).toContainText('7 bouteilles au total');
@@ -168,7 +171,7 @@ test('quantity periods include custom start and end dates, preserve current stoc
   await start.fill('2026-10-09');
   await expect(detail.getByRole('alert')).toContainText('date de fin');
   await expect(row.locator('td').nth(1)).toHaveText('—');
-  await expect(row.locator('td').nth(2)).toHaveText(remaining);
+  await expect(row.locator('td').nth(3)).toContainText(remaining);
   await end.fill('2026-10-12');
   await expect(row.locator('td').nth(1)).toContainText('24 bouteilles au total');
   await start.fill('');
@@ -188,7 +191,7 @@ test('quantity periods include custom start and end dates, preserve current stoc
   await period.selectOption('week');
   await date.fill('2026-10-07');
   await expect(row.locator('td').nth(1)).toContainText('21 bouteilles au total');
-  await expect(row.locator('td').nth(2)).toHaveText(remaining);
+  await expect(row.locator('td').nth(3)).toContainText(remaining);
   await period.selectOption('custom');
   await start.fill('2026-10-07');
   await end.fill('2026-10-07');

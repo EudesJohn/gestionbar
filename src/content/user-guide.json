@@ -98,12 +98,16 @@
       "L’inventaire physique porte sur tout le bar. Les sorties physiques sont d’abord imputées au comptoir ; vérifiez ensuite la réserve avec Compter la réserve si des sorties ou des écarts concernent directement le promoteur.",
       "Pour les comptages suivants, choisissez Inventaire périodique. Comparez le stock précédent, les entrées, le comptage actuel, les ventes déduites et les ventes déclarées.",
       "Les onglets Stock, Inventaires, Livraisons et Mouvements permettent de retrouver chaque opération. Filtrez par famille ou recherchez un nom.",
-      "Pour corriger une livraison ou un inventaire, choisissez Corriger par annulation et indiquez un motif détaillé. Annulez d’abord les comptages plus récents qui en dépendent, puis ressaisissez la bonne opération."
+      "Pour corriger une livraison ou un inventaire, choisissez Corriger par annulation et indiquez un motif détaillé. Annulez d’abord les comptages plus récents qui en dépendent, puis ressaisissez la bonne opération.",
+      "Partout, le stock se lit dans cet ordre : disponible en réserve (en gras, avec badge Réserve vide, Réserve basse ou Réserve à compter), confié au comptoir, total physique. Disponible + confié = total. Un produit entièrement confié affiche 0 disponible.",
+      "Comptez uniquement les bouteilles pleines, réserve et comptoir réunis, jamais les vides. En cochant un produit, le champ démarre vide : saisissez le comptage réel, 0 si aucun produit plein. L'évaluation part du dernier comptage de chaque produit : vendu déduit = stock au dernier comptage + entrées − casses et fuites déclarées − compté. Le premier comptage est l'Inventaire de départ, en casiers et bouteilles, évalué en valeur.",
+      "Le jour de l'inventaire, l'application annonce d'abord la valeur théorique qui doit rester, séparée Sobebra et autres produits : total du bar, réserve du promoteur et comptoir. Les ventes des points validés la diminuent par famille, les approvisionnements l'augmentent. Le comptage validé devient le nouveau stock témoin du cycle suivant."
     ],
     "checks": [
       "Un produit décoché n’est pas remis à zéro. Pour enregistrer zéro, cochez-le et saisissez zéro.",
       "Si le comptage dépasse le stock initial plus les entrées, recherchez une livraison oubliée ou un ancien comptage erroné.",
-      "Une annulation conserve l’original et ajoute une écriture inverse. Les transferts au gérant ne retirent pas une deuxième fois le stock physique."
+      "Une annulation conserve l’original et ajoute une écriture inverse. Les transferts au gérant ne retirent pas une deuxième fois le stock physique.",
+      "Si la répartition réserve/comptoir n'est pas comptée, l'application affiche Réserve à compter au lieu d'un zéro inventé."
     ],
     "example": "10 casiers et 2 bouteilles, avec 24 bouteilles par casier, font 242 bouteilles. Ventes déduites : 240 au départ + 48 livrées − 200 comptées = 88 bouteilles."
   },
@@ -120,7 +124,8 @@
       "Choisissez Enregistrer et passer à la suivante. Toutes les serveuses approuvées doivent être renseignées, y compris celles sans vente. Après la dernière, la répartition des autres produits s’ouvre.",
       "À partir de la date d’activation du pointage, renseignez chaque personne en service : A travaillé, Repos ou N’a pas travaillé. Le jour de repos habituel est bloquant : la serveuse est en repos ce jour-là ; une absence ou une prise y est refusée, et une fiche déjà validée ce jour-là reste conservée. Le repos est refusé les autres jours. Une absence déclarée entraîne une retenue fixe de 1 000 FCFA sur le salaire.",
       "Le point en montants ne déclare pas de quantités par produit. Les quantités restent connues grâce au rapport quotidien facultatif ou au comptage physique.",
-      "Un point enregistré garde ses montants. Les anciennes prises restent consultables avec leurs règles historiques ; une correction financière nécessite une régularisation administrateur."
+      "Un point enregistré garde ses montants. Les anciennes prises restent consultables avec leurs règles historiques ; une correction financière nécessite une régularisation administrateur.",
+      "Rubrique Casses et fuites, avant de valider le point : déclarez chaque bouteille cassée ou perdue avec le produit, la quantité, le motif (casse ou fuite) et la source (réserve ou comptoir). Ne l'incluez pas dans les manquants : ni la serveuse ni le gérant ne sont débités. Au comptoir, la valeur de vente sort de la responsabilité du gérant ; en réserve, seul l'administrateur déclare."
     ],
     "checks": [
       "Total déclaré = cash + Momo + manquant saisi + dettes clients. Le manquant est saisi d’après le point réel, sans demander les produits pris avant le service.",
@@ -168,7 +173,8 @@
       "Exemple de blocage : si le compte admin dispose de 55 080 FCFA non répartis, l’administrateur doit classer ce solde entre Sobebra et Autres produits. Si le total du point dépasse aussi 55 080 FCFA, il doit vérifier les montants et les marchandises réellement confiées. Une remise à zéro des saisies ne réapprovisionne pas le compte et ne répartit pas ce stock.",
       "Quand le promoteur reçoit réellement de l’argent, choisissez Enregistrer un dépôt. Indiquez Cash ou Mobile Money, le montant et une référence ou un destinataire.",
       "Utilisez Inventaire en valeur pour comparer la valeur de vente de la marchandise réellement restante à la valeur attendue.",
-      "Relisez l’historique du compte. L’administrateur peut corriger une remise ou un dépôt par une annulation motivée qui conserve l’original."
+      "Relisez l’historique du compte. L’administrateur peut corriger une remise ou un dépôt par une annulation motivée qui conserve l’original.",
+      "Inventaire en valeur du comptoir : l'application annonce le théorique Sobebra et autres produits, déjà net des ventes, des manquants quotidiens déjà en dette et des casses/fuites déclarées. Comptez la marchandise pleine du comptoir en valeur par famille. Seul l'administrateur valide : le manquant nouveau, inexpliqué, devient une dette du gérant reprise en retenue sur la fiche de paie rattachée ; la réserve du promoteur n'est jamais imputée ; un surplus est signalé sans crédit d'argent ; le compté devient le nouveau stock témoin."
     ],
     "checks": [
       "Un dépôt diminue le cash ou le Momo détenu et la valeur totale à justifier. Le stock a déjà été déduit au point : le dépôt ne le diminue pas une seconde fois.",

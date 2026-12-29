@@ -20,7 +20,10 @@ export function scopedReportData(data: Data, managerId = '', employeeId = ''): D
   const debtIds = new Set(debts.map(d => d.id));
   const periods = (data.payPeriods || []).filter(p => !managerId && (!employeeId || p.employeeId === employeeId));
   const periodIds = new Set(periods.map(p => p.id));
-   return { ...data, sheets, debts, settlements: data.settlements.filter(s => debtIds.has(s.debtId)),
+   return { ...data, sheets, debts,
+     // Casses et fuites : jamais attribuées à une serveuse ; en filtre gérant,
+     // seules ses pertes au comptoir restent (la réserve relève de l'admin).
+     movements: data.movements.filter(m => m.type !== 'loss' || (!employeeId && (!managerId || (m.lossSource === 'counter' && m.managerId === managerId)))), settlements: data.settlements.filter(s => debtIds.has(s.debtId)),
      attendance: (data.attendance || []).filter(a => !employeeId || a.employeeId === employeeId),
      dailyManagerPoints: (data.dailyManagerPoints || []).filter(p => !employeeId && (!managerId || p.managerId === managerId)),
     employees: data.employees.filter(e => !employeeId || e.id === employeeId),
@@ -33,10 +36,10 @@ export function scopedReportData(data: Data, managerId = '', employeeId = ''): D
   };
 }
 
-export const reportSumKeys = ['entries', 'merchandise', 'sales', 'cash', 'momo', 'returned', 'expenses', 'credits', 'shortage', 'entrusted', 'deposits', 'repayments', 'pending'] as const;
+export const reportSumKeys = ['entries', 'merchandise', 'sales', 'cash', 'momo', 'returned', 'expenses', 'credits', 'shortage', 'entrusted', 'deposits', 'repayments', 'pending', 'losses'] as const;
 export type ReportSumKey = typeof reportSumKeys[number];
 export type ReportAggregate = { id: string; name: string } & Record<ReportSumKey, number>;
-export const emptyReportAggregate = (id: string, name: string): ReportAggregate => ({ id, name, entries: 0, merchandise: 0, sales: 0, cash: 0, momo: 0, returned: 0, expenses: 0, credits: 0, shortage: 0, entrusted: 0, deposits: 0, repayments: 0, pending: 0 });
+export const emptyReportAggregate = (id: string, name: string): ReportAggregate => ({ id, name, entries: 0, merchandise: 0, sales: 0, cash: 0, momo: 0, returned: 0, expenses: 0, credits: 0, shortage: 0, entrusted: 0, deposits: 0, repayments: 0, pending: 0, losses: 0 });
 export function sumReportRows(rows: ReportAggregate[]) {
   return rows.reduce((total, row) => { for (const key of reportSumKeys) total[key] += row[key]; return total; }, emptyReportAggregate('total', 'TOTAL'));
 }
@@ -62,6 +65,15 @@ export function reportAggregates(data: Data, sheets: Sheet[], profiles: Profile[
       if (entry.kind === 'deposit' || reversed === 'deposit') row.deposits -= entry.cashDelta + entry.momoDelta;
       if (entry.kind === 'repayment') row.repayments += entry.cashDelta + entry.momoDelta;
       map.set(id, row);
+    }
+  }
+  for (const movement of data.movements) {
+    if (movement.type !== 'loss' || (from && movement.date < from) || (to && movement.date > to)) continue;
+    const day = days.get(movement.date) || emptyReportAggregate(movement.date, movement.date);
+    day.losses += movement.saleAmount || 0; days.set(movement.date, day);
+    if (movement.lossSource === 'counter' && movement.managerId) {
+      const row = managers.get(movement.managerId) || emptyReportAggregate(movement.managerId, managerName(movement.managerId));
+      row.losses += movement.saleAmount || 0; managers.set(movement.managerId, row);
     }
   }
   return { employees: [...employees.values()].sort((a, b) => b.merchandise - a.merchandise), managers: [...managers.values()].sort((a, b) => b.merchandise - a.merchandise), days: [...days.values()].sort((a, b) => a.name.localeCompare(b.name)) };
