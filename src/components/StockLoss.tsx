@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useStore } from '../store';
 import { dateLabel, fcfa, shiftDate, today, uid } from '../lib/format';
-import { formatQuantity, lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals, stockBreakdown } from '../lib/stock-display';
+import { allLossesInRange, formatQuantity, lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals, stockBreakdown } from '../lib/stock-display';
+import { approvalText } from '../lib/approvals';
+import { ApprovalActions, ApprovalBadge } from './Approvals';
 import type { LossReason, LossSource } from '../types';
 import { consignedQuantity } from '../lib/consignments';
 import { Badge, Button, ErrorMessage, Field, FormFooter, Input, Modal, Select } from './ui';
@@ -18,7 +20,7 @@ export function LossSection({ date, managerId, notify, readOnly = false }: {
 }) {
   const { data, profile, profiles } = useStore();
   const [open, setOpen] = useState(false);
-  const losses = lossesInRange(data, date, date)
+  const losses = allLossesInRange(data, date, date)
     .filter(m => !managerId || m.lossSource === 'reserve' || m.managerId === managerId);
   const totals = lossTotals(losses);
   const week = lossTotals(lossesInRange(data, shiftDate(date, -6), date));
@@ -28,7 +30,10 @@ export function LossSection({ date, managerId, notify, readOnly = false }: {
     <h3>Casses et fuites</h3>
     <p className="form-note">Déclarez ici les bouteilles cassées ou les fuites du jour, avant de valider le point.
       Ni la serveuse ni le gérant ne sont débités : ne les incluez pas dans les manquants.
-      Le stock baisse à la source déclarée (réserve ou comptoir).</p>
+      Le stock baisse à la source déclarée (réserve ou comptoir).
+      {profile?.role === 'manager'
+        ? ' Votre déclaration est en attente d’approbation de l’administrateur, après constatation.'
+        : ' Les déclarations du gérant attendent votre approbation, après constatation.'}</p>
     {frequent && <p className="loss-alert"><strong>Pertes fréquentes ou élevées :</strong> {week.count} déclaration(s) sur les 7 derniers jours,
       valeur de vente {fcfa(week.saleAmount)}. Vérifiez les causes avec l’équipe.</p>}
     {losses.length ? <div className="loss-list">{losses.map(m => {
@@ -37,11 +42,14 @@ export function LossSection({ date, managerId, notify, readOnly = false }: {
         <span><strong>{product?.name || 'Produit archivé'}</strong> · {product ? formatQuantity(product, Math.abs(m.quantity)) : Math.abs(m.quantity)}
           {' '}· {m.lossReason ? lossReasonLabels[m.lossReason] : ''} · {m.lossSource ? lossSourceLabels[m.lossSource] : ''}
           {m.lossSource === 'counter' && <> · {managerName(m.managerId)}</>}
-          <small className="cell-note">{m.note}{profile?.role === 'admin' && m.costAmount !== undefined ? ` · valeur d’achat ${fcfa(m.costAmount)}` : ''}</small></span>
-        <span>{fcfa(m.saleAmount || 0)}<small className="cell-note">valeur de vente, hors ventes</small></span>
+          <small className="cell-note">{m.note}{profile?.role === 'admin' && m.costAmount !== undefined ? ` · valeur d’achat ${fcfa(m.costAmount)}` : ''}
+            {' '}· {approvalText(m)}{m.approvalStatus === 'rejected' ? ' · stock restauré, hors total du jour' : ''}</small>
+          <ApprovalActions target={{ kind: 'loss', movement: m }} notify={notify} /></span>
+        <span>{fcfa(m.saleAmount || 0)}<small className="cell-note">valeur de vente, hors ventes</small>
+          <ApprovalBadge record={m} /></span>
       </div>;
     })}
-      <div className="detail-line"><strong>Total du jour</strong><span>{totals.quantity} bouteille(s) / unité(s) · {fcfa(totals.saleAmount)} en valeur de vente
+      <div className="detail-line"><strong>Total du jour (hors rejetées)</strong><span>{totals.quantity} bouteille(s) / unité(s) · {fcfa(totals.saleAmount)} en valeur de vente
         {profile?.role === 'admin' ? ` · ${fcfa(totals.costAmount)} en valeur d’achat` : ''}</span></div>
     </div> : <p className="form-note">Aucune casse ni fuite déclarée pour le {dateLabel(date)}.</p>}
     {readOnly
@@ -81,7 +89,9 @@ function LossForm({ date, managerId, close, notify }: {
           id: uid(), productId, quantity, reason, source, date, note,
           managerId: source === 'counter' ? counterManagerId : undefined,
         } });
-        notify(result === 'queued' ? 'Casse ou fuite conservée en attente de synchronisation.' : 'Casse ou fuite déclarée. Le stock est mis à jour, sans débit pour la serveuse ni le gérant.');
+        notify(result === 'queued' ? 'Casse ou fuite conservée en attente de synchronisation.'
+          : admin ? 'Casse ou fuite déclarée et approuvée. Le stock est mis à jour, sans débit pour la serveuse ni le gérant.'
+          : 'Casse ou fuite déclarée, en attente d’approbation de l’administrateur. Le stock est déjà mis à jour, sans débit pour la serveuse ni le gérant.');
         close();
       } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
     }}>

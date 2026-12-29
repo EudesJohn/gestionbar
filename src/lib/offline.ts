@@ -17,6 +17,7 @@ export const commandLabels: Record<Command['type'], string> = {
   'payroll.close':'Validation de paie','payroll.payment':'Versement de salaire','payroll.correct':'Correction de bulletin',
   'stock.receipt.reverse':'Annulation de livraison','inventory.reverse':'Annulation de comptage',
   'consignment.create':'Boissons consignées','consignment.withdraw':'Retrait de boissons consignées','consignment.cancel':'Annulation de consignation',
+  'stock.loss.decide':'Approbation d’une casse ou fuite','consignment.decide':'Approbation d’une consignation',
 };
 
 const normalizedNote = (note: string) => note.trim().replace(/\s*·\s*$/u, '').replace(/\s+/gu, ' ');

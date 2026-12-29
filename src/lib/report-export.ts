@@ -5,7 +5,8 @@ import { reportAggregates, sumReportRows } from './reports';
 import type { ReportAggregate } from './reports';
 import { dateLabel } from './format';
 import { attendanceLabels, attendanceRoster } from './attendance';
-import { lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals } from './stock-display';
+import { allLossesInRange, lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals } from './stock-display';
+import { approvalLabels, approvalOf, approvalText } from './approvals';
 import { consignmentStatusLabel, consignmentsOf, pendingConsignments, withdrawalMention } from './consignments';
 
 type Cell = string | number;
@@ -66,20 +67,23 @@ export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profi
   }), total: ['TOTAL', '', '', sheets.length, sheets.reduce((n, s) => n + receivedValue(s), 0), totals.cash, totals.momo, totals.cash + totals.momo, totals.expense, totals.credit, totals.shortage, ''] });
   const expenses = sheets.filter(s => s.expense > 0).map(s => [s.date, employeeName(s.employeeId), managerName(s.managerId), s.expenseNote, s.expense]);
   sections.push({ title: 'Dépenses et justificatifs', headers: ['Date', 'Serveuse', 'Gérant', 'Justificatif', 'Montant'], rows: expenses, total: ['TOTAL', '', '', '', sum(expenses, 4)] });
-  const lossRows = lossesInRange(data, range.from, range.to).map(m => [m.date, data.products.find(p => p.id === m.productId)?.name || 'Produit archivé', Math.abs(m.quantity),
+  const effectiveLosses = lossTotals(lossesInRange(data, range.from, range.to));
+  const lossRows = allLossesInRange(data, range.from, range.to).map(m => [m.date, data.products.find(p => p.id === m.productId)?.name || 'Produit archivé', Math.abs(m.quantity),
     m.lossReason ? lossReasonLabels[m.lossReason] : '', m.lossSource ? lossSourceLabels[m.lossSource] : '',
-    m.lossSource === 'counter' ? managerName(m.managerId) : '—', m.saleAmount || 0,
+    m.lossSource === 'counter' ? managerName(m.managerId) : '—',
+    approvalOf(m) === 'rejected' ? approvalText(m) : approvalLabels[approvalOf(m)],
+    m.saleAmount || 0,
     ...(range.includeCosts ? [m.costAmount || 0] : []), m.note]);
-  sections.push({ title: 'Casses et fuites', headers: ['Date', 'Produit', 'Quantité', 'Motif', 'Source', 'Gérant (comptoir)', 'Valeur de vente', ...(range.includeCosts ? ['Valeur d’achat'] : []), 'Précision'],
-    rows: lossRows, total: ['TOTAL', '', sum(lossRows, 2), '', '', '', sum(lossRows, 6), ...(range.includeCosts ? [sum(lossRows, 7)] : []), 'Ni vente, ni dépense en espèces, ni manquant de serveuse'] });
+  sections.push({ title: 'Casses et fuites', headers: ['Date', 'Produit', 'Quantité', 'Motif', 'Source', 'Gérant (comptoir)', 'Approbation', 'Valeur de vente', ...(range.includeCosts ? ['Valeur d’achat'] : []), 'Précision'],
+    rows: lossRows, total: ['TOTAL (hors rejetées)', '', effectiveLosses.quantity, '', '', '', '', effectiveLosses.saleAmount, ...(range.includeCosts ? [effectiveLosses.costAmount] : []), 'Ni vente, ni dépense en espèces, ni manquant de serveuse'] });
   const consignmentRows = consignmentsOf(data)
     .filter(c => inRange(c.date) || (c.withdrawnOn && inRange(c.withdrawnOn)) || (c.cancelledOn && inRange(c.cancelledOn)))
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt))
     .map(c => [c.date, data.products.find(p => p.id === c.productId)?.name || 'Produit archivé', c.quantity, c.clientName,
       employeeName(c.employeeId), managerName(c.managerId), c.paid ? 'Déjà payée' : 'À payer au retrait', c.amount,
-      consignmentStatusLabel(c),
+      `${consignmentStatusLabel(c)} · ${approvalLabels[approvalOf(c)]}`,
       c.status === 'withdrawn' ? withdrawalMention(c, data.employees)
-        : c.status === 'cancelled' ? `Annulée le ${c.cancelledOn || ''}${c.cancellationReason ? ` · ${c.cancellationReason}` : ''}` : 'En attente de retrait']);
+        : c.status === 'cancelled' ? `Annulée le ${c.cancelledOn || ''}${c.cancellationReason ? ` · ${c.cancellationReason}` : ''}` : approvalOf(c) === 'pending' ? 'En attente d’approbation de l’administrateur, retrait après approbation' : 'En attente de retrait']);
   sections.push({ title: 'Boissons consignées', headers: ['Date de consignation', 'Produit', 'Quantité', 'Client', 'Serveuse', 'Gérant', 'Paiement', 'Valeur', 'État', 'Mention de retrait / annulation'],
     rows: consignmentRows, total: ['TOTAL', '', sum(consignmentRows, 2), '', '', '', '', sum(consignmentRows, 7), '', 'Hors ventes de produits, hors manquants'] });
   const clients = sheets.flatMap(s => (s.clientCredits?.length ? s.clientCredits : s.credit ? [{ client: s.client, contact: '', amount: s.credit }] : []).map(c => [s.date, employeeName(s.employeeId), managerName(s.managerId), c.client, c.contact, c.amount]));
@@ -99,7 +103,7 @@ export function buildReportSections(data: Data, sheets: Sheet[], profiles: Profi
      return [managerName(id), ...start, ...end, end[0] + end[3] + end[4]];
   });
    sections.push({ title: 'Soldes gérants au début et à la fin de la période', headers: ['Gérant', 'Marchandise début', 'Sobebra début', 'Autres produits début', 'Cash début', 'Momo début', 'Marchandise fin', 'Sobebra fin', 'Autres produits fin', 'Cash fin', 'Momo fin', 'Valeur totale fin'], rows: balances, total: ['TOTAL', ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(i => sum(balances, i))] });
-  const custody = ledger.flatMap(l => (l.lines || []).map(line => { const sign=l.kind==='reversal'||l.kind==='loss'||l.kind==='consignment'?-1:1;return [l.date, managerName(l.managerId), kindLabels[l.kind], data.products.find(p => p.id === line.productId)?.name || 'Produit archivé', sign*line.quantity, line.stockUnit === 'case' ? 'Casiers' : 'Bouteilles / unités', line.price, line.priceQuantity || 1, line.casePrice || '', sign*(line.amount ?? line.quantity * line.price)]; }));
+  const custody = ledger.flatMap(l => (l.lines || []).map(line => { const sign=l.merchandiseDelta<0?-1:1;return [l.date, managerName(l.managerId), kindLabels[l.kind], data.products.find(p => p.id === line.productId)?.name || 'Produit archivé', sign*line.quantity, line.stockUnit === 'case' ? 'Casiers' : 'Bouteilles / unités', line.price, line.priceQuantity || 1, line.casePrice || '', sign*(line.amount ?? line.quantity * line.price)]; }));
   sections.push({ title: 'Détail des marchandises confiées, casses au comptoir, consignations et écritures inverses', headers: ['Date', 'Gérant', 'Opération', 'Produit', 'Quantité signée', 'Unité conservée', 'Prix du tarif', 'Quantité du tarif', 'Prix casier', 'Valeur signée de la ligne'], rows: custody,total:['TOTAL NET','','','','','','','','',sum(custody,9)] });
   const inventories = data.managerInventories.filter(i => inRange(i.date)).map(i => [i.date, managerName(i.managerId), i.expected, i.actual, i.gap, i.note]);
   sections.push({ title: 'Comptages en valeur des gérants', headers: ['Date', 'Gérant', 'Valeur attendue', 'Valeur comptée', 'Écart', 'Observation'], rows: inventories, total: ['TOTAL', '', sum(inventories, 2), sum(inventories, 3), sum(inventories, 4), ''] });
@@ -126,7 +130,7 @@ export async function exportReport(data: Data, sheets: Sheet[], format: 'pdf' | 
     'Les montants globaux désignent la marchandise prise. Les quantités par produit proviennent des fiches détaillées ou du rapport quotidien complété au point.',
     'Crédits et manquants = montants initiaux. Les soldes de dette sont ceux au moment de l’export. Les règlements et dépôts sont séparés des ventes.',
     'Les soldes des gérants incluent leur historique jusqu’aux bornes indiquées. Les remises et dépôts ne sont pas attribués à une serveuse individuelle.',
-    'Casses et fuites : stock déduit à la source (réserve ou comptoir), sans débit de serveuse ni de gérant. Elles ne sont ni des ventes ni des dépenses en espèces et ne figurent pas dans les quantités vendues.',
+    'Casses et fuites : stock déduit à la source (réserve ou comptoir), sans débit de serveuse ni de gérant. Enregistrées par le gérant, elles sont en attente d’approbation de l’administrateur (effets provisoires) ; rejetées, le stock est restauré et elles sortent des totaux. Elles ne sont ni des ventes ni des dépenses en espèces et ne figurent pas dans les quantités vendues.',
     'Boissons consignées : mises de côté au comptoir au nom du client et de la serveuse. Payées, l’argent est dans le cash/Momo du point du jour et la valeur est sortie de la responsabilité du gérant sans être déduite une deuxième fois ; à payer, le client paie au retrait. Elles ne figurent jamais dans les quantités vendues ni dans les manquants.',
     `Édité le ${dateLabel(new Date().toISOString(), { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.`,
   ];

@@ -5,6 +5,8 @@ import { dateLabel, fcfa, today, uid } from '../lib/format';
 import { custodyValue } from '../lib/business';
 import { consignedQuantity, consignmentStatusLabel, consignmentsForDay, withdrawalMention } from '../lib/consignments';
 import { formatQuantity, stockBreakdown } from '../lib/stock-display';
+import { approvalPending, approvalRejected, approvalText } from '../lib/approvals';
+import { ApprovalActions, ApprovalBadge } from './Approvals';
 import type { Consignment } from '../types';
 import { Badge, Button, ErrorMessage, Field, FormFooter, Input, Modal, Select } from './ui';
 import { QuantityInput } from './BottleStockPages';
@@ -18,7 +20,7 @@ import { QuantityInput } from './BottleStockPages';
 export function ConsignmentSection({ date, managerId, notify, readOnly = false }: {
   date: string; managerId?: string; notify: (text: string) => void; readOnly?: boolean;
 }) {
-  const { data } = useStore();
+  const { data, profile } = useStore();
   const [creating, setCreating] = useState(false);
   const [withdrawing, setWithdrawing] = useState<Consignment | null>(null);
   const [cancelling, setCancelling] = useState<Consignment | null>(null);
@@ -44,13 +46,19 @@ export function ConsignmentSection({ date, managerId, notify, readOnly = false }
             : c.paid ? 'En attente de retrait · déjà payée, aucun argent au retrait'
             : 'En attente de retrait · à payer au retrait'}
           {c.note ? ` · ${c.note}` : ''}
+          {' '}· {approvalText(c)}
+          {approvalPending(c) && c.status === 'pending' ? ' · retrait après approbation' : ''}
         </small>
+        <ApprovalActions target={{ kind: 'consignment', consignment: c }} notify={notify} />
         {actions && <span className="page-actions">
-          <Button type="button" variant="secondary" onClick={() => setWithdrawing(c)}>Retirer</Button>
-          {!c.paid && <Button type="button" variant="ghost" onClick={() => setCancelling(c)}>Annuler la consignation</Button>}
+          {approvalPending(c)
+            ? <span className="form-note">Retrait possible après l’approbation de l’administrateur.</span>
+            : <Button type="button" variant="secondary" onClick={() => setWithdrawing(c)}>Retirer</Button>}
+          {!c.paid && !approvalRejected(c) && <Button type="button" variant="ghost" onClick={() => setCancelling(c)}>Annuler la consignation</Button>}
         </span>}
       </span>
       <span>{fcfa(c.amount)}<small className="cell-note">{consignmentStatusLabel(c)}</small>
+        <ApprovalBadge record={c} />
         <Badge tone={c.status === 'pending' ? (c.paid ? 'blue' : 'orange') : c.status === 'withdrawn' ? 'green' : 'gray'}>
           {c.status === 'pending' ? 'En attente' : c.status === 'withdrawn' ? 'Retirée' : 'Annulée'}
         </Badge></span>
@@ -61,7 +69,10 @@ export function ConsignmentSection({ date, managerId, notify, readOnly = false }
     <p className="form-note">Bouteilles laissées au comptoir au nom du client, avec le nom de la serveuse.
       Elles sont mises de côté : plus disponibles à la vente, mais toujours présentes au bar.
       Déjà payées, l’argent entre dans le cash ou le Momo de la serveuse au point du jour ;
-      à payer, le client paie au retrait. Au retrait, la mention indique la date et la serveuse qui sert le client.</p>
+      à payer, le client paie au retrait. Au retrait, la mention indique la date et la serveuse qui sert le client.
+      {profile?.role === 'manager'
+        ? ' Votre consignation est en attente d’approbation de l’administrateur : le retrait sera possible après son approbation.'
+        : ' Les consignations du gérant attendent votre approbation, après constatation : le retrait suit votre approbation.'}</p>
     <h4>Historique du {dateLabel(date)}</h4>
     {day.created.length || day.withdrawn.length || day.cancelled.length
       ? <div className="loss-list">
@@ -118,6 +129,7 @@ function ConsignmentForm({ date, managerId, close, notify }: {
           managerId: admin ? counterManagerId : undefined,
         } });
         notify(result === 'queued' ? 'Consignation conservée en attente de synchronisation.'
+          : !admin ? `Boissons consignées, en attente d’approbation de l’administrateur : le retrait sera possible après son approbation.${paid ? ' Pensez à inclure cet argent dans le cash ou le Momo de la serveuse au point du jour.' : ''}`
           : paid ? 'Boissons consignées et déjà payées. Pensez à inclure cet argent dans le cash ou le Momo de la serveuse au point du jour.'
           : 'Boissons consignées, à payer au retrait.');
         close();

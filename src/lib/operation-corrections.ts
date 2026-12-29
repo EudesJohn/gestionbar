@@ -48,6 +48,19 @@ export function applyOperationCorrection(source: Data, command: Extract<Command,
   const operation = records[index];
   if (!operation || !canCorrectOperation(operation, profile)) throw new Error('Votre rôle ne permet pas de corriger cette opération.');
   if (profile.role === 'manager' && operation.command.type === 'punishment.propose' && source.punishments?.some(row => row.id === (operation.command.payload as { id: string }).id && row.status !== 'proposed')) throw new Error('Cette punition a été traitée : sa correction est réservée à l’administrateur.');
+  // Après la décision de l'administrateur (approuvée ou rejetée), le gérant
+  // ne corrige plus son enregistrement : seule l'administration le peut,
+  // la décision étant alors rejouée sur les valeurs corrigées.
+  if (profile.role === 'manager' && operation.command.type === 'stock.loss'
+    && source.movements.some(row => row.id === (operation.command.payload as { id: string }).id
+      && row.approvalStatus && row.approvalStatus !== 'pending' && row.decidedBy)) {
+    throw new Error('Cette casse ou fuite a déjà été traitée par l’administrateur : sa correction lui est réservée.');
+  }
+  if (profile.role === 'manager' && operation.command.type === 'consignment.create'
+    && (source.consignments || []).some(row => row.id === (operation.command.payload as { id: string }).id
+      && row.approvalStatus && row.approvalStatus !== 'pending' && row.decidedBy)) {
+    throw new Error('Cette consignation a déjà été traitée par l’administrateur : sa correction lui est réservée.');
+  }
   const now = options?.now || new Date().toISOString();
   if (operationExpired(operation, Date.parse(now))) throw new Error('Délai de 5 heures dépassé : modification et suppression verrouillées. Le délai part de l’enregistrement initial.');
   if (operation.version !== command.payload.version) throw new Error('Cette opération a déjà changé. Actualisez avant de la corriger.');
@@ -64,6 +77,10 @@ export function applyOperationCorrection(source: Data, command: Extract<Command,
   } else {
     operation.deleted = true;
     if (operation.command.type === 'punishment.propose') for (const row of records.slice(index+1)) if ((row.command.type === 'punishment.validate' || row.command.type === 'punishment.cancel') && row.command.payload.id === operation.command.payload.id) { row.deleted=true;row.version++; }
+    if (operation.command.type === 'stock.loss' || operation.command.type === 'consignment.create') {
+      const decisionType = operation.command.type === 'stock.loss' ? 'stock.loss.decide' : 'consignment.decide';
+      for (const row of records.slice(index+1)) if (row.command.type === decisionType && row.command.payload.id === operation.command.payload.id) { row.deleted=true;row.version++; }
+    }
   }
   operation.version++;
   operation.revisions.push({ version: operation.version, author: profile.id, changedAt: now, reason: command.payload.reason.trim(), before, after: operation.deleted ? null : structuredClone(operation.command) });

@@ -1,4 +1,5 @@
 import type { Data, Movement, Product } from '../types';
+import { approvalRejected } from './approvals';
 import { familyOf, quantityLabel } from './business';
 
 export interface StockBreakdown {
@@ -67,12 +68,22 @@ export const lossSourceLabels = { reserve: 'Réserve', counter: 'Comptoir' } as 
 export const isLoss = (movement: Movement) => movement.type === 'loss';
 export const lossQuantity = (movement: Movement) => Math.abs(movement.quantity);
 
-export function lossesInRange(data: Pick<Data, 'movements'>, from?: string, to?: string): Movement[] {
+/** Toutes les déclarations, y compris rejetées (historique visible avec statut et motif). */
+export function allLossesInRange(data: Pick<Data, 'movements'>, from?: string, to?: string): Movement[] {
   return data.movements.filter(m => isLoss(m) && (!from || m.date >= from) && (!to || m.date <= to));
 }
 
+/**
+ * Pertes effectives : une casse/fuite rejetée par l'administrateur a vu son
+ * stock restauré, elle ne compte dans aucun total de pertes ni rapport.
+ * En attente d'approbation, l'effet provisoire compte (réalité physique).
+ */
+export function lossesInRange(data: Pick<Data, 'movements'>, from?: string, to?: string): Movement[] {
+  return allLossesInRange(data, from, to).filter(m => !approvalRejected(m));
+}
+
 export function lossTotals(movements: Movement[]) {
-  return movements.reduce((total, m) => ({
+  return movements.filter(m => !approvalRejected(m)).reduce((total, m) => ({
     quantity: total.quantity + lossQuantity(m),
     saleAmount: total.saleAmount + (m.saleAmount || 0),
     costAmount: total.costAmount + (m.costAmount || 0),

@@ -219,8 +219,10 @@ describe('boissons consignées en PostgreSQL (migration 028)', () => {
       const migrations = new URL('../supabase/migrations/', import.meta.url);
       for (const file of (await readdir(migrations)).filter(f => f.endsWith('.sql')).sort())
         await db.exec(await readFile(new URL(file, migrations), 'utf8'));
-      // Idempotence : la migration 028 se réexécute sans erreur.
+      // Idempotence : la migration 028 se réexécute sans erreur, puis la 029
+      // (qui l'enveloppe) est réappliquée pour restaurer la chaîne complète.
       await db.exec(await readFile(new URL('202612290028_consignments.sql', migrations), 'utf8'));
+      await db.exec(await readFile(new URL('202612290029_approvals.sql', migrations), 'utf8'));
       for (const [id, role] of [[sqlAdmin, 'admin'], [sqlManager, 'manager']] as const) {
         await db.query('insert into auth.users(id,email) values($1,$2)', [id, `${role}@test.invalid`]);
         await db.query('update public.profiles set role=$2 where id=$1', [id, role]);
@@ -252,6 +254,12 @@ describe('boissons consignées en PostgreSQL (migration 028)', () => {
       data = await snapshot();
       expect(data.products.find(p => p.id === pid)).toMatchObject({ stock: 72, reserveStock: 24 });
       expect(data.managerLedger.filter(e => e.kind === 'consignment')).toHaveLength(0);
+      // Retrait après approbation de l'administrateur (migration 029).
+      await expect(command('consignment.withdraw', { id: unpaidId, employeeId: mawule, date: day }))
+        .rejects.toThrow('en attente d’approbation');
+      await asUser(sqlAdmin);
+      await command('consignment.decide', { id: unpaidId, decision: 'approved' });
+      await asUser(sqlManager);
       await command('consignment.withdraw', { id: unpaidId, employeeId: mawule, date: day });
       // Déjà payée : 6 bouteilles, rejeu du même envoi sans doublon.
       const paidId = randomUUID(), paidRequest = randomUUID();
@@ -269,6 +277,9 @@ describe('boissons consignées en PostgreSQL (migration 028)', () => {
         clientName: 'Trop grand', employeeId: afi, date: day, paid: false }))
         .rejects.toThrow('stock du comptoir disponible');
       // Retrait de la payée par l'autre serveuse, puis double retrait refusé.
+      await asUser(sqlAdmin);
+      await command('consignment.decide', { id: paidId, decision: 'approved' });
+      await asUser(sqlManager);
       await command('consignment.withdraw', { id: paidId, employeeId: mawule, date: day });
       await expect(command('consignment.withdraw', { id: paidId, employeeId: afi, date: day }))
         .rejects.toThrow(/déjà été retirées.*Mawulé.*second retrait est impossible/);

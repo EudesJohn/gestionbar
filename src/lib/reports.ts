@@ -2,6 +2,7 @@ import type { Data, Profile, Sheet } from '../types';
 import type { AnalyticsPeriod } from './analytics';
 import { receivedValue, salesValue } from './domain';
 import { shiftDate, today } from './format';
+import { approvalRejected } from './approvals';
 
 export const reportPeriodLabels = { day: 'Journalier', week: 'Hebdomadaire', month: 'Mensuel' };
 export function reportRange(date: string, period: AnalyticsPeriod, currentDate = today()) {
@@ -72,7 +73,7 @@ export function reportAggregates(data: Data, sheets: Sheet[], profiles: Profile[
     }
   }
   for (const movement of data.movements) {
-    if (movement.type !== 'loss' || (from && movement.date < from) || (to && movement.date > to)) continue;
+    if (movement.type !== 'loss' || approvalRejected(movement) || (from && movement.date < from) || (to && movement.date > to)) continue;
     const day = days.get(movement.date) || emptyReportAggregate(movement.date, movement.date);
     day.losses += movement.saleAmount || 0; days.set(movement.date, day);
     if (movement.lossSource === 'counter' && movement.managerId) {

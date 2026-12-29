@@ -2,7 +2,8 @@ import type { Data, Profile } from '../types';
 import { attendanceLabels, attendanceRoster } from './attendance';
 import { summary } from './domain';
 import { dateLabel, fcfa } from './format';
-import { lossReasonLabels, lossSourceLabels, lossesInRange, lossTotals } from './stock-display';
+import { allLossesInRange, lossReasonLabels, lossSourceLabels, lossTotals } from './stock-display';
+import { approvalLabels, approvalOf, approvalText } from './approvals';
 import { consignmentStatusLabel, consignmentsForDay, withdrawalMention } from './consignments';
 
 export async function exportDailyReceipt(data: Data, date: string, manager: Profile, includeCosts = false) {
@@ -35,14 +36,15 @@ export async function exportDailyReceipt(data: Data, date: string, manager: Prof
   pdf.text(text('Le cash et le Momo ci-dessus sont les sommes réellement remises. La répartition par famille conserve le total.'), 14, y + 7);
   pdf.text(text('Les manquants sont à la charge de la serveuse. Les dettes clients servent au suivi et ne sont pas retenues sur son salaire.'), 14, y + 13);
   pdf.text(text('N’a pas travaillé : retenue de 1 000 FCFA par jour. Repos hebdomadaire : aucune retenue.'), 14, y + 19);
-  const losses = lossesInRange(data, date, date);
+  const losses = allLossesInRange(data, date, date);
   if (losses.length) {
     const totalsLoss = lossTotals(losses);
-    autoTable(pdf, { startY: y + 26, head: [['Casses et fuites', 'Quantité', 'Motif', 'Source', 'Valeur de vente', ...(includeCosts ? ['Valeur d’achat'] : [])]],
+    autoTable(pdf, { startY: y + 26, head: [['Casses et fuites', 'Quantité', 'Motif', 'Source', 'Approbation', 'Valeur de vente', ...(includeCosts ? ['Valeur d’achat'] : [])]],
       body: losses.map(m => [text(data.products.find(p => p.id === m.productId)?.name || 'Produit'), String(Math.abs(m.quantity)),
-        text(m.lossReason ? lossReasonLabels[m.lossReason] : ''), text(m.lossSource ? lossSourceLabels[m.lossSource] : ''), money(m.saleAmount || 0),
+        text(m.lossReason ? lossReasonLabels[m.lossReason] : ''), text(m.lossSource ? lossSourceLabels[m.lossSource] : ''),
+        text(approvalOf(m) === 'rejected' ? approvalText(m) : approvalLabels[approvalOf(m)]), money(m.saleAmount || 0),
         ...(includeCosts ? [money(m.costAmount || 0)] : [])]),
-      foot: [[text('TOTAL — ni vente, ni manquant'), String(totalsLoss.quantity), '', '', money(totalsLoss.saleAmount), ...(includeCosts ? [money(totalsLoss.costAmount)] : [])]],
+      foot: [[text('TOTAL — ni vente, ni manquant, hors rejetées'), String(totalsLoss.quantity), '', '', '', money(totalsLoss.saleAmount), ...(includeCosts ? [money(totalsLoss.costAmount)] : [])]],
       showFoot: 'lastPage', headStyles: { fillColor: [20, 61, 50] }, footStyles: { fillColor: [228, 239, 232], textColor: [20, 61, 50] }, styles: { fontSize: 8, cellPadding: 2 }, margin: { left: 14, right: 14, bottom: 20 } });
     y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY - 26;
   }
@@ -53,7 +55,7 @@ export async function exportDailyReceipt(data: Data, date: string, manager: Prof
       body: [...consignmentRows.map(c => [text(data.products.find(p => p.id === c.productId)?.name || 'Produit'), String(c.quantity),
         text(c.clientName), text(data.employees.find(e => e.id === c.employeeId)?.name || ''),
         c.paid ? 'Déjà payée' : 'À payer au retrait', money(c.amount),
-        text(c.status === 'withdrawn' ? withdrawalMention(c, data.employees) : consignmentStatusLabel(c))]),
+        text(`${c.status === 'withdrawn' ? withdrawalMention(c, data.employees) : consignmentStatusLabel(c)} · ${approvalText(c)}`)]),
         ...(consignedDay.pending.length ? [[text('Encore en attente de retrait (toutes dates)'), String(consignedDay.pending.reduce((n, c) => n + c.quantity, 0)), '', '', '', money(consignedDay.pending.reduce((n, c) => n + c.amount, 0)), text(`${consignedDay.pending.length} consignation(s)`)]] : [])],
       showFoot: 'lastPage', headStyles: { fillColor: [20, 61, 50] }, styles: { fontSize: 8, cellPadding: 2 }, margin: { left: 14, right: 14, bottom: 20 } });
     y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY - 26;

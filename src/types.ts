@@ -45,6 +45,19 @@ export interface Debt {
 export interface Settlement { id: string; debtId: string; amount: number; date: string; method: 'cash' | 'momo' | 'payroll' | 'reversal'; note: string }
 export type ConsignmentStatus = 'pending' | 'withdrawn' | 'cancelled';
 /**
+ * Approbation par l'administrateur après constatation : le gérant enregistre
+ * une casse/fuite ou une consignation, ses effets sont provisoires mais
+ * immédiats (stock, responsabilité, argent du point), affichés « en attente
+ * d'approbation ». L'administrateur approuve (statut seul) ou rejette avec
+ * motif (effets annulés proprement, historique conservé). Un enregistrement
+ * de l'administrateur est approuvé d'emblée. Un ancien enregistrement sans
+ * ce champ est traité comme approuvé partout.
+ */
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+export interface ApprovalFields {
+  approvalStatus?: ApprovalStatus; decidedBy?: string; decidedAt?: string; decisionReason?: string;
+}
+/**
  * Boissons consignées : bouteilles payées (ou à payer au retrait) laissées
  * au comptoir au nom d'un client, servies par une serveuse nommée.
  * En attente, elles restent physiquement au bar, identifiées « consignées »,
@@ -52,7 +65,7 @@ export type ConsignmentStatus = 'pending' | 'withdrawn' | 'cancelled';
  * sortie de la responsabilité du gérant ; à payer, elle y reste jusqu'au
  * retrait. Jamais comptées comme une vente de produit.
  */
-export interface Consignment {
+export interface Consignment extends ApprovalFields {
   id: string; productId: string; quantity: number; clientName: string;
   employeeId: string; managerId: string; date: string; createdAt: string;
   paid: boolean; amount: number; family: 'sobebra' | 'other';
@@ -63,7 +76,7 @@ export interface Consignment {
 }
 export type LossReason = 'casse' | 'fuite';
 export type LossSource = 'reserve' | 'counter';
-export interface Movement {
+export interface Movement extends ApprovalFields {
   id: string; date: string; productId: string; quantity: number;
   type: 'supply' | 'issue' | 'inventory' | 'reversal' | 'loss' | 'consignment'; note: string; sheetId?: string; recordedAt?: string;
   lossReason?: LossReason; lossSource?: LossSource; managerId?: string;
@@ -107,7 +120,7 @@ export interface DebtRecovery {id:string;debtId:string;periodId:string;amount:nu
 export interface PayPeriod { id: string; employeeId: string; month: string; startsOn: string; endsOn: string; scheduledOn: string; delayDays: number; status: 'open' | 'closed'; monthlySalary: number; base: number; bonus: number; daysWorked: number; unpaidDays: number; suspensionDays: number; deductions: number; adjustments: number; net: number; closedAt?: string; reservations: PayReservation[]; adjustmentIds: string[]; dailyAbsenceDays?: number; dailyAbsenceAmount?: number }
 export interface SalaryPayment { id: string; periodId: string; amount: number; date: string; method: 'cash' | 'momo'; author: string }
 export interface PayCorrection { id: string; periodId: string; previousSlipId: string; reversalAmount: number; replacementAmount: number; reason: string; createdAt: string }
-export interface PayslipSnapshot { employee: Employee; period: PayPeriod; effectiveNet: number; paid: number; remaining: number; actualPaidOn?: string; payments: SalaryPayment[]; sales: number; cash: number; momo: number; debts: Debt[]; paidHistory: { period: string; amount: number; date: string }[]; corrections: PayCorrection[]; adjustmentDetails: PayAdjustment[];organization?:{barName:string;location:string};punishments?:Punishment[]; attendance?: Attendance[] }
+export interface PayslipSnapshot { employee: Employee; period: PayPeriod; effectiveNet: number; paid: number; remaining: number; actualPaidOn?: string; payments: SalaryPayment[]; sales: number; cash: number; momo: number; debts: Debt[]; paidHistory: { period: string; amount: number; date: string }[]; corrections: PayCorrection[]; adjustmentDetails: PayAdjustment[];organization?:{barName:string;location:string};punishments?:Punishment[]; attendance?: { date: string; status: AttendanceStatus; reason?: string }[] }
 export interface StockReversal { id:string;receiptId?:string;inventoryId?:string;reason:string;date:string }
 export interface Payslip { id: string; number: string; periodId: string; previousSlipId?: string; reason: string; createdAt: string; snapshot: PayslipSnapshot; archived?: boolean }
 export interface Data {
@@ -116,6 +129,7 @@ export interface Data {
   lossVersion?: number;
   inventoryCycleVersion?: number;
   consignmentVersion?: number;
+  approvalVersion?: number;
   consignments?: Consignment[];
   operations?: OperationRecord[];
   payslipArchives?: Payslip[];
@@ -162,6 +176,8 @@ export type Command =
   | { type: 'consignment.create'; payload: { id: string; productId: string; quantity: number; clientName: string; employeeId: string; managerId?: string; date: string; paid: boolean; note?: string } }
   | { type: 'consignment.withdraw'; payload: { id: string; employeeId: string; date: string } }
   | { type: 'consignment.cancel'; payload: { id: string; date: string; reason: string } }
+  | { type: 'stock.loss.decide'; payload: { id: string; decision: 'approved' | 'rejected'; reason?: string } }
+  | { type: 'consignment.decide'; payload: { id: string; decision: 'approved' | 'rejected'; reason?: string } }
   | { type: 'inventory.record'; payload: { id: string; date: string; kind: Inventory['kind']; note: string; lines: { productId: string; actual: number }[] } }
   | {type:'stock.receipt.reverse'|'inventory.reverse';payload:{id:string;reason:string}}
   | { type: 'punishment.propose'; payload: Omit<Punishment, 'status' | 'author' | 'createdAt'> }

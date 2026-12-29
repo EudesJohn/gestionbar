@@ -1,6 +1,7 @@
 import type { Data, Employee, InventoryLine, PayPeriod, Product, SaleLine } from '../types';
 import { fcfa, shiftDate, today } from './format';
 import { consignedQuantity } from './consignments';
+import { approvalRejected } from './approvals';
 
 export const familyLabels = { sobebra: 'Sobebra', other: 'Autres produits' };
 export const familyOf = (p: Product) => p.family || 'other';
@@ -28,7 +29,7 @@ export const custodyValue = (p: Product, quantity: number) => familyOf(p) === 's
 export function inventoryPreview(data: Data, p: Product, counted: number): InventoryLine {
   const baseline = data.inventoryBaselines?.find(b => b.productId === p.id) || { quantity: p.stock, at: new Date().toISOString() };
   const supplies = data.movements.filter(m => m.productId === p.id && m.type === 'supply' && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + m.quantity, 0);
-  const losses = data.movements.filter(m => m.productId === p.id && m.type === 'loss' && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + Math.abs(m.quantity), 0);
+  const losses = data.movements.filter(m => m.productId === p.id && m.type === 'loss' && !approvalRejected(m) && m.recordedAt && m.recordedAt > baseline.at).reduce((s, m) => s + Math.abs(m.quantity), 0);
   // Retraits de consignations : sorties physiques déjà payées (ou payées au
   // retrait), jamais des ventes ni des manquants. Les bouteilles consignées
   // encore présentes font partie du compté et sont identifiées à part.

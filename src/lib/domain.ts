@@ -6,6 +6,7 @@ import { approvedEmployee, attendanceRequired, employedOn, isRestDay, recordAtte
 import { applyDailyReceiptCommand, receiptDay } from './daily-receipts';
 import { applyOperationCorrection, captureOperation, checkLegacyCorrectionWindow } from './operation-corrections';
 import { consignedQuantity, consignmentsOf, pendingConsignments, withdrawalMention } from './consignments';
+import { approvalPending, approvalRejected } from './approvals';
 
 export const activeSheets = (data: Data, date?: string) => data.sheets.filter(s => s.status === 'validated' && (!date || s.date === date));
 export const salesValue = (sheet: Sheet) => sheet.mode === 'amount' ? sheet.merchandiseValue || 0 : sheet.lines.reduce((sum, l) => sum + lineAmount(l), 0);
@@ -86,7 +87,7 @@ export function payrollPreview(data: Data, employee: Employee, month: string, bo
 export function allowed(profile: Profile, type: Command['type']) {
   if (profile.role === 'admin') return true;
   if (profile.role !== 'manager') return false;
-  return ['operation.edit','operation.delete','employee.create','employee.depart','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','day.employee','day.finalize','manager.deposit','manager.inventory','punishment.propose','stock.loss','consignment.create','consignment.withdraw','consignment.cancel'].includes(type);
+  return ['operation.edit','operation.delete','employee.create','employee.depart','sheet.create','sheet.issue','sheet.reverse','debt.create','debt.settle','day.close','day.products','day.employee','day.finalize','manager.deposit','manager.inventory','punishment.propose','stock.loss','consignment.create','consignment.withdraw','consignment.cancel','stock.loss.decide','consignment.decide'].includes(type);
 }
 function ensure(test: unknown, message: string): asserts test { if (!test) throw new Error(message); }
 function integer(value: number, label: string, max = 1_000_000_000) { ensure(Number.isSafeInteger(value) && value >= 0 && value <= max, `${label} : indiquez un entier positif ou nul (maximum ${max}).`); }
@@ -116,7 +117,9 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       if (!previous) product.reserveStock = product.stock;
       else if (previous.reserve != null && product.stock !== previous.stock) {
         const delta = product.stock - previous.stock;
-        if (command.type === 'stock.supply' || command.type === 'stock.receipt.reverse' || (command.type === 'stock.loss' && command.payload.source === 'reserve')) {
+        const rejectedReserveLoss = command.type === 'stock.loss.decide'
+          && data.movements.some(m => m.id === command.payload.id && m.type === 'loss' && m.lossSource === 'reserve');
+        if (command.type === 'stock.supply' || command.type === 'stock.receipt.reverse' || (command.type === 'stock.loss' && command.payload.source === 'reserve') || rejectedReserveLoss) {
           ensure(previous.reserve + delta >= 0, command.type === 'stock.loss' ? 'La quantité déclarée dépasse la réserve disponible.' : 'La livraison a déjà été confiée au gérant. Annulez d’abord la remise.');
           product.reserveStock = previous.reserve + delta;
         } else product.reserveStock = Math.min(previous.reserve, product.stock);
@@ -432,11 +435,22 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       product.stock -= c.quantity;
       data.movements.push({ id: c.id, date: c.date, productId: product.id, quantity: -c.quantity, type: 'loss', note: label, recordedAt: now,
         lossReason: c.reason, lossSource: c.source, managerId: c.source === 'counter' ? (profile.role === 'manager' ? profile.id : c.managerId) : undefined,
-        costAmount, saleAmount, createdBy: profile.id });
-      detail = `${product.name} · ${label} · −${c.quantity}`; break;
+        costAmount, saleAmount, createdBy: profile.id,
+        // Gérant : effets provisoires immédiats, en attente d'approbation.
+        // Administrateur : il constate lui-même, approuvée d'emblée.
+        ...(data.approvalVersion === 1 ? (profile.role === 'manager'
+          ? { approvalStatus: 'pending' as const }
+          : { approvalStatus: 'approved' as const, decidedBy: profile.id, decidedAt: now }) : {}) });
+      detail = `${product.name} · ${label} · −${c.quantity}${data.approvalVersion === 1 && profile.role === 'manager' ? ' · en attente d’approbation' : ''}`; break;
     }
     case 'consignment.create': case 'consignment.withdraw': case 'consignment.cancel': {
       detail = applyConsignmentCommand(data, command, profile, uid, now); break;
+    }
+    case 'stock.loss.decide': {
+      detail = applyLossDecision(data, command, profile, uid, now); break;
+    }
+    case 'consignment.decide': {
+      detail = applyConsignmentDecision(data, command, profile, uid, now); break;
     }
     case 'stock.reserve': {
       ensure(data.reserveVersion === 1, 'Actualisez l’application ou reconnectez-vous pour continuer.');
@@ -608,10 +622,13 @@ function applyConsignmentCommand(data: Data, command: ConsignmentCommand, profil
       employeeId: employee.id, managerId, date: c.date, createdAt: now, paid: c.paid, amount,
       family: product.family === 'sobebra' ? 'sobebra' : 'other', price: product.price,
       priceQuantity: product.priceQuantity ?? 1, pack: product.pack, casePrice: product.casePrice,
-      status: 'pending', note: note || undefined, createdBy: profile.id });
+      status: 'pending', note: note || undefined, createdBy: profile.id,
+      ...(data.approvalVersion === 1 ? (profile.role === 'manager'
+        ? { approvalStatus: 'pending' as const }
+        : { approvalStatus: 'approved' as const, decidedBy: profile.id, decidedAt: now }) : {}) });
     if (c.paid) ledgerExit(managerId, c.date, product, c.quantity, amount,
       `Boissons consignées déjà payées · ${clientName} · servie par ${employee.name}${note ? ` · ${note}` : ''}`);
-    return `${product.name} · ${c.quantity} consignée(s) pour ${clientName} · ${c.paid ? 'déjà payée' : 'à payer au retrait'} · serveuse ${employee.name}`;
+    return `${product.name} · ${c.quantity} consignée(s) pour ${clientName} · ${c.paid ? 'déjà payée' : 'à payer au retrait'} · serveuse ${employee.name}${data.approvalVersion === 1 && profile.role === 'manager' ? ' · en attente d’approbation' : ''}`;
   }
   const consignment = consignmentsOf(data).find(x => x.id === command.payload.id);
   ensure(consignment, 'Consignation introuvable.');
@@ -621,8 +638,12 @@ function applyConsignmentCommand(data: Data, command: ConsignmentCommand, profil
     ensure(c.date >= consignment.date, 'Le retrait ne peut pas être antérieur à la consignation.');
     ensure(consignment.status !== 'withdrawn',
       `Ces boissons ont déjà été retirées : ${withdrawalMention(consignment, data.employees)}. Un second retrait est impossible.`);
+    ensure(!approvalRejected(consignment),
+      `Cette consignation a été rejetée par l’administrateur${consignment.decisionReason ? ` : ${consignment.decisionReason}` : ''}. Elle ne peut pas être retirée : les bouteilles sont revenues au stock disponible du comptoir.`);
     ensure(consignment.status !== 'cancelled',
       'Cette consignation a été annulée : elle ne peut plus être retirée. Enregistrez une nouvelle consignation si le client laisse d’autres boissons.');
+    ensure(!approvalPending(consignment),
+      'Cette consignation est en attente d’approbation de l’administrateur : le retrait sera possible après son approbation.');
     ensure(profile.role === 'admin' || consignment.managerId === profile.id,
       'Cette consignation appartient au compte d’un autre gérant : le retrait se fait sur son comptoir.');
     ensure(!data.closures.some(x => x.date === c.date),
@@ -673,4 +694,133 @@ function applyConsignmentCommand(data: Data, command: ConsignmentCommand, profil
   consignment.cancelledOn = c.date; consignment.cancelledAt = now;
   consignment.cancellationReason = c.reason.trim();
   return `${product.name} · consignation de ${consignment.clientName} annulée · ${c.reason.trim()}`;
+}
+
+type LossDecisionCommand = Extract<Command, { type: 'stock.loss.decide' }>;
+type ConsignmentDecisionCommand = Extract<Command, { type: 'consignment.decide' }>;
+
+/** Date locale du bar (Africa/Porto-Novo) d'un horodatage, stable en relecture. */
+function localDateOf(now: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Porto-Novo',
+    year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
+}
+
+function decisionReason(command: LossDecisionCommand | ConsignmentDecisionCommand): string {
+  const reason = (command.payload.reason || '').trim();
+  ensure(command.payload.decision === 'approved' || command.payload.decision === 'rejected',
+    'Choisissez : approuver ou rejeter.');
+  if (command.payload.decision === 'rejected') {
+    ensure(reason.length >= 3 && reason.length <= 500,
+      'Indiquez le motif du rejet (3 à 500 caractères) : le gérant doit comprendre ce qui n’a pas été constaté.');
+  }
+  return reason;
+}
+
+/**
+ * Écriture inverse d'une sortie de responsabilité (casse au comptoir ou
+ * consignation déjà payée) : même nature, montant opposé, rattachée à
+ * l'écriture d'origine, datée du jour d'origine pour ne laisser aucune
+ * fausse trace dans les rapports de période. L'originale reste visible.
+ */
+function reverseLedgerExit(data: Data, kind: 'loss' | 'consignment', managerId: string, date: string,
+  productId: string, quantity: number, amount: number, note: string, uid: () => string) {
+  if (!amount) return;
+  const reversed = new Set(data.managerLedger.map(e => e.reversalOf).filter(Boolean));
+  const original = [...data.managerLedger].reverse().find(e => e.kind === kind
+    && e.managerId === managerId && e.date === date && e.merchandiseDelta === -amount
+    && !reversed.has(e.id)
+    && (e.lines || []).some(l => l.productId === productId && l.quantity === quantity));
+  ensure(original, 'Écriture du compte du gérant introuvable : vérifiez le compte avant de rejeter.');
+  data.managerLedger.push({ id: uid(), managerId, date, kind,
+    merchandiseDelta: amount, sobebraDelta: -(original.sobebraDelta || 0),
+    otherDelta: -(original.otherDelta || 0), cashDelta: 0, momoDelta: 0, employeeDebt: 0,
+    note, lines: original.lines ? structuredClone(original.lines) : undefined,
+    reversalOf: original.id });
+}
+
+/**
+ * Décision de l'administrateur sur une casse/fuite enregistrée par le gérant.
+ * Approbation : changement de statut seul, aucun double effet. Rejet : stock
+ * restauré à la source, écriture inverse au compte du gérant si perte au
+ * comptoir, ligne conservée rejetée avec motif et exclue des totaux de
+ * pertes et du vendu déduit d'inventaire.
+ */
+function applyLossDecision(data: Data, command: LossDecisionCommand, profile: Profile,
+  uid: () => string, now: string): string {
+  ensure(data.approvalVersion === 1, 'Actualisez l’application ou reconnectez-vous pour continuer.');
+  ensure(profile.role === 'admin',
+    'Seul l’administrateur peut approuver ou rejeter une casse ou une fuite, après constatation.');
+  const reason = decisionReason(command);
+  const movement = data.movements.find(m => m.id === command.payload.id && m.type === 'loss');
+  ensure(movement, 'Casse ou fuite introuvable.');
+  ensure(approvalPending(movement),
+    approvalRejected(movement)
+      ? 'Cette casse ou fuite a déjà été rejetée par l’administrateur.'
+      : 'Cette casse ou fuite est déjà approuvée : aucune décision n’est en attente.');
+  const product = productOf(data, movement.productId);
+  const quantity = Math.abs(movement.quantity);
+  const label = `${movement.lossReason === 'fuite' ? 'Fuite' : 'Casse'} ${movement.lossSource === 'reserve' ? 'en réserve' : 'au comptoir'}`;
+  if (command.payload.decision === 'approved') {
+    movement.approvalStatus = 'approved';
+    movement.decidedBy = profile.id; movement.decidedAt = now; movement.decisionReason = undefined;
+    return `${product.name} · ${label} · ${quantity} · approuvée par l’administrateur`;
+  }
+  // Rejet : annulation propre et complète des effets provisoires.
+  if (movement.lossSource === 'counter' && movement.managerId) {
+    reverseLedgerExit(data, 'loss', movement.managerId, movement.date, product.id, quantity,
+      movement.saleAmount || 0,
+      `Casse ou fuite rejetée par l’administrateur, valeur rendue au compte du gérant · ${reason}`, uid);
+  }
+  product.stock += quantity;
+  if (movement.lossSource === 'reserve' && product.reserveStock != null) product.reserveStock += quantity;
+  movement.approvalStatus = 'rejected';
+  movement.decidedBy = profile.id; movement.decidedAt = now; movement.decisionReason = reason;
+  return `${product.name} · ${label} · ${quantity} · rejetée par l’administrateur : stock restauré${movement.lossSource === 'counter' ? ', valeur rendue au compte du gérant' : ''} · ${reason}`;
+}
+
+/**
+ * Décision de l'administrateur sur une consignation enregistrée par le
+ * gérant. Approbation : statut seul, le retrait devient possible. Rejet :
+ * seulement si pas encore retirée ; annulation avec motif ; déjà payée,
+ * écriture inverse au compte du gérant et valeur retirée du point (exclue
+ * par l'annulation), sauf si le point du jour de l'argent est déjà validé :
+ * rejet refusé, corriger d'abord le point. À payer : simple annulation.
+ */
+function applyConsignmentDecision(data: Data, command: ConsignmentDecisionCommand, profile: Profile,
+  uid: () => string, now: string): string {
+  ensure(data.approvalVersion === 1, 'Actualisez l’application ou reconnectez-vous pour continuer.');
+  ensure(profile.role === 'admin',
+    'Seul l’administrateur peut approuver ou rejeter une consignation, après constatation.');
+  const reason = decisionReason(command);
+  const consignment = consignmentsOf(data).find(c => c.id === command.payload.id);
+  ensure(consignment, 'Consignation introuvable.');
+  ensure(approvalPending(consignment),
+    approvalRejected(consignment)
+      ? 'Cette consignation a déjà été rejetée par l’administrateur.'
+      : 'Cette consignation est déjà approuvée : aucune décision n’est en attente.');
+  const product = productOf(data, consignment.productId);
+  if (command.payload.decision === 'approved') {
+    ensure(consignment.status === 'pending',
+      'Cette consignation a déjà été annulée : il n’y a plus rien à approuver.');
+    consignment.approvalStatus = 'approved';
+    consignment.decidedBy = profile.id; consignment.decidedAt = now; consignment.decisionReason = undefined;
+    return `${product.name} · consignation de ${consignment.clientName} approuvée par l’administrateur : le retrait est possible`;
+  }
+  ensure(consignment.status === 'pending',
+    consignment.status === 'withdrawn'
+      ? `Ces boissons ont déjà été retirées : ${withdrawalMention(consignment, data.employees)}. Le rejet n’est plus possible.`
+      : 'Cette consignation a déjà été annulée : il n’y a plus rien à rejeter.');
+  if (consignment.paid) {
+    ensure(!data.dailyManagerPoints?.some(p => p.managerId === consignment.managerId && p.date === consignment.date),
+      'Le point du jour où cet argent a été encaissé est déjà validé : corrigez d’abord ce point, puis rejetez la consignation. Sinon, laissez-la approuvée et le client retirera ses boissons.');
+    reverseLedgerExit(data, 'consignment', consignment.managerId, consignment.date, product.id,
+      consignment.quantity, consignment.amount,
+      `Consignation rejetée par l’administrateur, valeur rendue au compte du gérant · ${consignment.clientName} · ${reason}`, uid);
+  }
+  consignment.status = 'cancelled';
+  consignment.cancelledOn = localDateOf(now); consignment.cancelledAt = now;
+  consignment.cancellationReason = reason;
+  consignment.approvalStatus = 'rejected';
+  consignment.decidedBy = profile.id; consignment.decidedAt = now; consignment.decisionReason = reason;
+  return `${product.name} · consignation de ${consignment.clientName} rejetée par l’administrateur : bouteilles revenues au stock disponible${consignment.paid ? ', valeur rendue au compte du gérant et retirée du point : remboursez le client ou retirez cet argent du point' : ''} · ${reason}`;
 }

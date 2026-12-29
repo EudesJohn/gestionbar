@@ -87,6 +87,7 @@ export function createDemoData(): Data {
   modern.lossVersion = 1;
   modern.inventoryCycleVersion = 1;
   modern.consignmentVersion = 1;
+  modern.approvalVersion = 1;
   modern.consignments = [];
   for (const product of modern.products) product.reserveStock = product.stock;
   return modern;
@@ -97,6 +98,7 @@ export function upgradeDemoData(source:Data):Data {
   source.lossVersion = 1;
   source.inventoryCycleVersion = 1;
   source.consignmentVersion = 1;
+  source.approvalVersion = 1;
   source.consignments ||= [];
   if (source.featureVersion===4 && source.reserveVersion!==1) {
     source.reserveVersion=1;
