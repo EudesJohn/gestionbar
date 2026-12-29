@@ -4796,47 +4796,54 @@ revoke all on function public.classify_manager_ledger_family() from public,anon,
 -- La déduction de marchandise du point l'exclut (par famille) pour ne
 -- jamais compter deux fois. Le point validé garde les totaux déclarés.
 do $finalize_consignment$
-declare original text;corrected text;pair text[];
+declare original text;corrected text;
 begin
   select pg_get_functiondef('public.apply_command_pre_reserve(uuid,jsonb)'::regprocedure) into original;
   corrected:=original;
-  foreach pair slice 1 in array array[
-    array[$old$point_cash bigint;point_momo bigint;point_shortage bigint;point_credit bigint;$old$,
-          $new$point_cash bigint;point_momo bigint;point_shortage bigint;point_credit bigint;cons_sob_v bigint:=0;cons_other_v bigint:=0;red_sob_v bigint;red_other_v bigint;$new$],
-    array[$old$    other_v:=public.nat(p,'other');sob_v:=total_v-other_v;
-    if sob_v<0 then raise exception 'Le montant des autres produits dépasse le total de la journée.'; end if;$old$,
-          $new$    other_v:=public.nat(p,'other');sob_v:=total_v-other_v;
-    if sob_v<0 then raise exception 'Le montant des autres produits dépasse le total de la journée.'; end if;
-    select coalesce(sum(amount) filter(where family='sobebra'),0),
-           coalesce(sum(amount) filter(where family<>'sobebra'),0)
-      into cons_sob_v,cons_other_v from public.consignments
-     where manager_id=manager_id_v and status<>'cancelled'
-       and ((paid and date=day) or (not paid and withdrawn_on=day));
-    red_sob_v:=sob_v-cons_sob_v;red_other_v:=other_v-cons_other_v;
-    if red_sob_v<0 or red_other_v<0 then
-      raise exception 'La répartition Sobebra / autres produits doit inclure l’argent des boissons consignées payées ce jour, dans la famille de chaque produit consigné. Vérifiez le montant des autres produits.';
-    end if;$new$],
-    array[$old$    if total_v>family_v.merchandise then raise exception 'Le total de la journée dépasse la marchandise confiée au gérant.'; end if;
-    if total_v>0 and family_v.unallocated<>0 then raise exception 'L’administrateur doit répartir le solde initial entre Sobebra et Autres produits.'; end if;
-    if sob_v>family_v.sobebra or other_v>family_v.other then raise exception 'Le montant dépasse la marchandise disponible dans une famille.'; end if;$old$,
-          $new$    if red_sob_v+red_other_v>family_v.merchandise then raise exception 'Le total de la journée dépasse la marchandise confiée au gérant.'; end if;
-    if red_sob_v+red_other_v>0 and family_v.unallocated<>0 then raise exception 'L’administrateur doit répartir le solde initial entre Sobebra et Autres produits.'; end if;
-    if red_sob_v>family_v.sobebra or red_other_v>family_v.other then raise exception 'Le montant dépasse la marchandise disponible dans une famille.'; end if;$new$],
-    array[$old$    if total_v>0 then
-      insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,sobebra_delta,other_delta,cash_delta,momo_delta,employee_debt,note,created_by)
-      values(manager_id_v,day,'sales',-total_v,-sob_v,-other_v,0,0,0,'Point de la journée · Sobebra '||sob_v||' FCFA · Autres produits '||other_v||' FCFA',actor.id);
-    end if;$old$,
-          $new$    if red_sob_v+red_other_v>0 then
-      insert into public.manager_ledger(manager_id,date,kind,merchandise_delta,sobebra_delta,other_delta,cash_delta,momo_delta,employee_debt,note,created_by)
-      values(manager_id_v,day,'sales',-(red_sob_v+red_other_v),-red_sob_v,-red_other_v,0,0,0,'Point de la journée · Sobebra '||sob_v||' FCFA · Autres produits '||other_v||' FCFA'||case when cons_sob_v+cons_other_v>0 then ' · dont boissons consignées payées '||(cons_sob_v+cons_other_v)||' FCFA déjà sorties de la responsabilité' else '' end,actor.id);
-    end if;$new$]
-  ] loop
-    if position(pair[2] in corrected)>0 then continue; end if;
-    if position(pair[1] in corrected)=0 then
-      raise exception 'Fonction du point de la journée inattendue : mise à jour « boissons consignées » annulée (%).',left(pair[1],80);
+  if position('cons_sob_v' in corrected)=0 then
+    -- Garde sémantique (pas de texte exact) : la fonction en production peut
+    -- différer du fichier par les espaces ou les apostrophes. On exige les
+    -- marqueurs du point de la journée, puis chaque remplacement est vérifié.
+    if position($m$'day.finalize'$m$ in corrected)=0
+       or position('manager_daily_points' in corrected)=0
+       or corrected !~ 'point_credit\s+bigint;'
+       or corrected !~ 'other_v\s*:=\s*public\.nat\(p,''other''\);sob_v\s*:=\s*total_v-other_v;'
+       or corrected !~ 'total_v\s*>\s*family_v\.merchandise'
+       or corrected !~ 'total_v\s*>\s*0 and family_v\.unallocated\s*<>\s*0'
+       or corrected !~ 'sob_v\s*>\s*family_v\.sobebra or other_v\s*>\s*family_v\.other'
+       or corrected !~ 'values\(manager_id_v,day,''sales'',-total_v,-sob_v,-other_v' then
+      raise exception 'Fonction du point de la journée inattendue : mise à jour « boissons consignées » annulée.';
     end if;
-    corrected:=replace(corrected,pair[1],pair[2]);
-  end loop;
+    corrected:=regexp_replace(corrected,'point_credit\s+bigint;',
+      'point_credit bigint;cons_sob_v bigint:=0;cons_other_v bigint:=0;red_sob_v bigint;red_other_v bigint;');
+    corrected:=regexp_replace(corrected,
+      '(other_v\s*:=\s*public\.nat\(p,''other''\);sob_v\s*:=\s*total_v-other_v;\s*if sob_v<0 then raise exception ''[^'']*''; end if;)',
+      '\1'||chr(10)||
+      '    select coalesce(sum(amount) filter(where family=''sobebra''),0),'||chr(10)||
+      '           coalesce(sum(amount) filter(where family<>''sobebra''),0)'||chr(10)||
+      '      into cons_sob_v,cons_other_v from public.consignments'||chr(10)||
+      '     where manager_id=manager_id_v and status<>''cancelled'''||chr(10)||
+      '       and ((paid and date=day) or (not paid and withdrawn_on=day));'||chr(10)||
+      '    red_sob_v:=sob_v-cons_sob_v;red_other_v:=other_v-cons_other_v;'||chr(10)||
+      '    if red_sob_v<0 or red_other_v<0 then'||chr(10)||
+      '      raise exception ''La répartition Sobebra / autres produits doit inclure l’argent des boissons consignées payées ce jour, dans la famille de chaque produit consigné. Vérifiez le montant des autres produits.'';'||chr(10)||
+      '    end if;');
+    corrected:=regexp_replace(corrected,'if total_v\s*>\s*family_v\.merchandise then',
+      'if red_sob_v+red_other_v>family_v.merchandise then');
+    corrected:=regexp_replace(corrected,'if total_v\s*>\s*0 and family_v\.unallocated\s*<>\s*0 then',
+      'if red_sob_v+red_other_v>0 and family_v.unallocated<>0 then');
+    corrected:=regexp_replace(corrected,'if sob_v\s*>\s*family_v\.sobebra or other_v\s*>\s*family_v\.other then',
+      'if red_sob_v>family_v.sobebra or red_other_v>family_v.other then');
+    corrected:=regexp_replace(corrected,
+      'if total_v\s*>\s*0 then(\s*insert into public\.manager_ledger\(manager_id,date,kind,merchandise_delta,sobebra_delta,other_delta,cash_delta,momo_delta,employee_debt,note,created_by\)\s*)values\(manager_id_v,day,''sales'',-total_v,-sob_v,-other_v,0,0,0,[^;]*,actor\.id\);',
+      'if red_sob_v+red_other_v>0 then\1values(manager_id_v,day,''sales'',-(red_sob_v+red_other_v),-red_sob_v,-red_other_v,0,0,0,''Point de la journée · Sobebra ''||sob_v||'' FCFA · Autres produits ''||other_v||'' FCFA''||case when cons_sob_v+cons_other_v>0 then '' · dont boissons consignées payées ''||(cons_sob_v+cons_other_v)||'' FCFA déjà sorties de la responsabilité'' else '''' end,actor.id);');
+  end if;
+  if position('cons_sob_v bigint' in corrected)=0
+     or position('red_sob_v:=sob_v-cons_sob_v' in corrected)=0
+     or position('red_sob_v+red_other_v>family_v.merchandise' in corrected)=0
+     or position('-(red_sob_v+red_other_v)' in corrected)=0 then
+    raise exception 'Fonction du point de la journée inattendue : mise à jour « boissons consignées » annulée.';
+  end if;
   if corrected is distinct from original then execute corrected; end if;
 end $finalize_consignment$;
 revoke all on function public.apply_command_pre_reserve(uuid,jsonb) from public,anon,authenticated;
@@ -4874,30 +4881,45 @@ revoke all on function public.consignment_stock_guard(uuid,jsonb) from public,an
 -- consignées présentes identifiées sur la ligne et incluses dans le compté.
 -- Fiches produits : les bouteilles consignées ne peuvent pas être prises.
 do $inventory_consignment$
-declare original text;corrected text;pair text[];
+declare original text;corrected text;
 begin
   select pg_get_functiondef('public.apply_command_stock_v4(uuid,jsonb)'::regprocedure) into original;
   corrected:=original;
-  foreach pair slice 1 in array array[
-    array[$old$opening bigint;supplied bigint;declared bigint;sold bigint;losses_v bigint;$old$,
-          $new$opening bigint;supplied bigint;declared bigint;sold bigint;losses_v bigint;withdrawals_v bigint;consigned_v bigint;$new$],
-    array[$old$actual:=public.nat(item,'actual');opening:=baseline.quantity;supplied:=0;declared:=0;sold:=0;losses_v:=0;$old$,
-          $new$actual:=public.nat(item,'actual');opening:=baseline.quantity;supplied:=0;declared:=0;sold:=0;losses_v:=0;withdrawals_v:=0;select coalesce(sum(c.quantity),0) into consigned_v from public.consignments c where c.product_id=prod.id and c.status='pending';$new$],
-    array[$old$select coalesce(sum(m.quantity),0) into supplied from public.stock_movements m where m.product_id=prod.id and m.type='supply' and m.recorded_at>baseline.at and m.recorded_at<=stamp;select coalesce(sum(-m.quantity),0) into losses_v from public.stock_movements m where m.product_id=prod.id and m.type='loss' and m.recorded_at>baseline.at and m.recorded_at<=stamp;$old$,
-          $new$select coalesce(sum(m.quantity),0) into supplied from public.stock_movements m where m.product_id=prod.id and m.type='supply' and m.recorded_at>baseline.at and m.recorded_at<=stamp;select coalesce(sum(-m.quantity),0) into losses_v from public.stock_movements m where m.product_id=prod.id and m.type='loss' and m.recorded_at>baseline.at and m.recorded_at<=stamp;select coalesce(sum(-m.quantity),0) into withdrawals_v from public.stock_movements m where m.product_id=prod.id and m.type='consignment' and m.recorded_at>baseline.at and m.recorded_at<=stamp;$new$],
-    array[$old$sold:=public.inventory_sold(opening,supplied,losses_v,actual);$old$,
-          $new$sold:=public.inventory_sold(opening,supplied,losses_v+withdrawals_v,actual);$new$],
-    array[$old$insert into public.inventory_lines(inventory_id,product_id,opening,supplies,losses,counted,sold,declared,gap,cost,price,opening_at,previous_stock,baseline_quantity,price_quantity) values(target,prod.id,opening,supplied,losses_v,actual,sold,declared,sold-declared,prod.cost,prod.price,baseline.at,prod.stock,baseline.quantity,prod.price_quantity);$old$,
-          $new$if actual<consigned_v then raise exception 'Le comptage est inférieur aux boissons consignées encore présentes au comptoir : comptez-les aussi, elles sont physiquement là.'; end if;insert into public.inventory_lines(inventory_id,product_id,opening,supplies,losses,consignment_withdrawals,consigned,counted,sold,declared,gap,cost,price,opening_at,previous_stock,baseline_quantity,price_quantity) values(target,prod.id,opening,supplied,losses_v,withdrawals_v,consigned_v,actual,sold,declared,sold-declared,prod.cost,prod.price,baseline.at,prod.stock,baseline.quantity,prod.price_quantity);$new$],
-    array[$old$received_v>prod.stock$old$,
-          $new$received_v>prod.stock-(select coalesce(sum(c.quantity),0) from public.consignments c where c.product_id=prod.id and c.status='pending')$new$]
-  ] loop
-    if position(pair[2] in corrected)>0 then continue; end if;
-    if position(pair[1] in corrected)=0 then
-      raise exception 'Fonction d’inventaire inattendue : mise à jour « boissons consignées » annulée (%).',left(pair[1],80);
+  if position('withdrawals_v' in corrected)=0 then
+    if position('inventory_lines' in corrected)=0
+       or corrected !~ 'losses_v\s+bigint;'
+       or position('losses_v:=0;' in corrected)=0
+       or corrected !~ 'type=''loss'' and m\.recorded_at>baseline\.at and m\.recorded_at<=stamp;'
+       or corrected !~ 'inventory_sold\(opening,supplied,losses_v,actual\)'
+       or corrected !~ 'insert into public\.inventory_lines\(inventory_id,product_id,opening,supplies,losses,counted'
+       or corrected !~ 'values\(target,prod\.id,opening,supplied,losses_v,actual'
+       or corrected !~ 'received_v\s*>\s*prod\.stock' then
+      raise exception 'Fonction d’inventaire inattendue : mise à jour « boissons consignées » annulée.';
     end if;
-    corrected:=replace(corrected,pair[1],pair[2]);
-  end loop;
+    corrected:=regexp_replace(corrected,'losses_v\s+bigint;',
+      'losses_v bigint;withdrawals_v bigint;consigned_v bigint;');
+    corrected:=replace(corrected,'losses_v:=0;',
+      'losses_v:=0;withdrawals_v:=0;select coalesce(sum(c.quantity),0) into consigned_v from public.consignments c where c.product_id=prod.id and c.status=''pending'';');
+    corrected:=regexp_replace(corrected,
+      '(type=''loss'' and m\.recorded_at>baseline\.at and m\.recorded_at<=stamp;)',
+      '\1select coalesce(sum(-m.quantity),0) into withdrawals_v from public.stock_movements m where m.product_id=prod.id and m.type=''consignment'' and m.recorded_at>baseline.at and m.recorded_at<=stamp;');
+    corrected:=regexp_replace(corrected,'inventory_sold\(opening,supplied,losses_v,actual\)',
+      'inventory_sold(opening,supplied,losses_v+withdrawals_v,actual)');
+    corrected:=regexp_replace(corrected,
+      'insert into public\.inventory_lines\(inventory_id,product_id,opening,supplies,losses,counted',
+      'if actual<consigned_v then raise exception ''Le comptage est inférieur aux boissons consignées encore présentes au comptoir : comptez-les aussi, elles sont physiquement là.''; end if;insert into public.inventory_lines(inventory_id,product_id,opening,supplies,losses,consignment_withdrawals,consigned,counted');
+    corrected:=regexp_replace(corrected,'values\(target,prod\.id,opening,supplied,losses_v,actual',
+      'values(target,prod.id,opening,supplied,losses_v,withdrawals_v,consigned_v,actual');
+    corrected:=regexp_replace(corrected,'received_v\s*>\s*prod\.stock',
+      'received_v>prod.stock-(select coalesce(sum(c.quantity),0) from public.consignments c where c.product_id=prod.id and c.status=''pending'')');
+  end if;
+  if position('withdrawals_v bigint' in corrected)=0
+     or position('consignment_withdrawals,consigned' in corrected)=0
+     or position('losses_v+withdrawals_v' in corrected)=0
+     or position('actual<consigned_v' in corrected)=0
+     or position('received_v>prod.stock-(' in corrected)=0 then
+    raise exception 'Fonction d’inventaire inattendue : mise à jour « boissons consignées » annulée.';
+  end if;
   if corrected is distinct from original then execute corrected; end if;
 end $inventory_consignment$;
 revoke all on function public.apply_command_stock_v4(uuid,jsonb) from public,anon,authenticated;
@@ -4907,10 +4929,15 @@ do $reset_consignment$
 declare original text;corrected text;
 begin
   select pg_get_functiondef('public.admin_reset_data(text)'::regprocedure) into original;
-  corrected:=replace(original,
-    $old$public.operation_runtime, public.bar_settings, public.sync_events;$old$,
-    $new$public.operation_runtime, public.consignments, public.bar_settings, public.sync_events;$new$);
-  if corrected=original and position('public.consignments' in corrected)=0 then
+  corrected:=original;
+  if position('public.consignments' in corrected)=0 then
+    if position('public.operation_runtime' in corrected)=0 then
+      raise exception 'Fonction de réinitialisation inattendue : mise à jour « boissons consignées » annulée.';
+    end if;
+    corrected:=regexp_replace(corrected,'public\.operation_runtime\s*,',
+      'public.operation_runtime, public.consignments,');
+  end if;
+  if position('public.consignments' in corrected)=0 then
     raise exception 'Fonction de réinitialisation inattendue : mise à jour « boissons consignées » annulée.';
   end if;
   if corrected is distinct from original then execute corrected; end if;
@@ -5166,14 +5193,16 @@ begin
   if position('consignmentId' in corrected)=0 then
     corrected:=replace(corrected,$old$'saleAmount',m.sale_amount,$old$,
       $new$'saleAmount',m.sale_amount,'consignmentId',m.consignment_id,$new$);
+  end if;
+  if position('consignmentWithdrawals' in corrected)=0 then
     corrected:=replace(corrected,$old$jsonb_build_object('losses',l.losses)$old$,
       $new$jsonb_build_object('losses',l.losses,'consignmentWithdrawals',l.consignment_withdrawals,'consigned',l.consigned)$new$);
-    if corrected=original or position('consignmentId' in corrected)=0
-       or position('consignmentWithdrawals' in corrected)=0 then
-      raise exception 'Fonction d’affichage inattendue : mise à jour « boissons consignées » annulée.';
-    end if;
-    execute corrected;
   end if;
+  if position('consignmentId' in corrected)=0
+     or position('consignmentWithdrawals' in corrected)=0 then
+    raise exception 'Fonction d’affichage inattendue : mise à jour « boissons consignées » annulée.';
+  end if;
+  if corrected is distinct from original then execute corrected; end if;
 end $snapshot_fields$;
 revoke all on function public.get_snapshot_pre_inventory_cycle() from public,anon,authenticated;
 
