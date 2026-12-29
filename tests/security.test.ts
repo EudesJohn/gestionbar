@@ -35,5 +35,11 @@ describe('session helpers', () => {
   it('hides database internals and translates security errors', () => {
     expect(safeError('relation secret_table does not exist')).not.toContain('secret_table');
     expect(safeError('SESSION_REVOKED')).toContain('Reconnectez-vous');
+    const translated = safeError('query returned no rows');
+    expect(translated).not.toContain('query');
+    expect(translated).toContain('conservée sur cet appareil');
+    expect(safeError('duplicate key value violates unique constraint "x"')).not.toContain('constraint');
+    expect(safeError('Failed to fetch')).toContain('connexion');
+    expect(safeError('Le point de cette serveuse est déjà enregistré pour la journée.')).toContain('déjà enregistré');
   });
 });

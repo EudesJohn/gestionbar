@@ -1,4 +1,4 @@
--- COMPTOIR : livraison SQL complete, migrations 006 a 026.
+-- COMPTOIR : livraison SQL complete, migrations 006 a 027.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -4447,6 +4447,52 @@ $migration_0026$;
   end if;
 end $etape_0026$;
 
+-- 202612290027_friendly_errors.sql
+do $etape_0027$
+declare installed boolean[] := array[
+    position('operation_mode()=''rollback''' in pg_get_functiondef('public.classify_manager_ledger_family()'::regprocedure))>0
+  ];
+begin
+  if (select bool_and(value) from unnest(installed) as checks(value)) then
+    raise notice '202612290027_friendly_errors.sql : deja installee, donnees conservees.';
+  elsif exists(select 1 from unnest(installed) as checks(value) where value) then
+    raise exception 'Etat incomplet pour 202612290027_friendly_errors.sql. Transaction annulee : verifier le schema avant de reprendre.';
+  else
+    execute $migration_0027$
+-- Restaure le contournement « rollback » du journal des corrections sur
+-- classify_manager_ledger_family, perdu lors de sa redéfinition en 025/026 :
+-- pendant l'annulation journalisée d'une opération, le trigger ne doit pas
+-- reclasser les écritures restaurées. Aucune donnée n'est modifiée.
+set local lock_timeout='15s';
+select pg_advisory_xact_lock(763412001);
+
+do $prerequisites$
+begin
+  if to_regprocedure('public.classify_manager_ledger_family()') is null
+     or to_regprocedure('public.operation_mode()') is null
+     or to_regprocedure('public.apply_command_pre_loss(uuid,jsonb)') is null then
+    raise exception 'Installez les migrations 001 à 026 avant cette mise à jour.';
+  end if;
+end $prerequisites$;
+
+do $classify_rollback$
+declare definition text;
+begin
+  select pg_get_functiondef('public.classify_manager_ledger_family()'::regprocedure) into definition;
+  if position('operation_mode()=''rollback''' in definition)=0 then
+    definition:=regexp_replace(definition,'\mbegin\M',
+      'begin if public.operation_mode()=''rollback'' then return new; end if;','i');
+    execute definition;
+  end if;
+end $classify_rollback$;
+
+revoke all on function public.classify_manager_ledger_family() from public,anon,authenticated;
+notify pgrst,'reload schema';
+$migration_0027$;
+    raise notice '202612290027_friendly_errors.sql : installee.';
+  end if;
+end $etape_0027$;
+
 -- Controles de permissions avant validation definitive.
 do $verification$
 declare target text;
@@ -4473,7 +4519,7 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-    'Livraison SQL 006 a 026 terminee' as resultat,
+    'Livraison SQL 006 a 027 terminee' as resultat,
    not exists(select 1 from information_schema.columns where table_schema='public' and table_name='bar_settings' and column_name='closing_time') as heure_cloture_supprimee_ok,
    public.priced_amount(3, 1000, 3) = 1000 as lot_trois_ok,
    public.priced_amount(6, 1000, 3) = 2000 as lot_six_ok,

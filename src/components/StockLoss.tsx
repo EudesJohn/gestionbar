@@ -23,14 +23,11 @@ export function LossSection({ date, managerId, notify, readOnly = false }: {
   const week = lossTotals(lossesInRange(data, shiftDate(date, -6), date));
   const frequent = profile?.role === 'admin' && (week.count >= 3 || week.saleAmount >= 50000);
   const managerName = (id?: string) => profiles.find(p => p.id === id)?.name || (id === profile?.id ? profile?.name || 'Gérant' : 'Gérant');
-  const installed = data.lossVersion === 1;
   return <section className="loss-section" aria-label="Casses et fuites">
     <h3>Casses et fuites</h3>
     <p className="form-note">Déclarez ici les bouteilles cassées ou les fuites du jour, avant de valider le point.
       Ni la serveuse ni le gérant ne sont débités : ne les incluez pas dans les manquants.
       Le stock baisse à la source déclarée (réserve ou comptoir).</p>
-    {!installed && <p className="loss-alert">La rubrique « casses et fuites » n’est pas encore installée dans la base.
-      L’administrateur doit exécuter le fichier SQL complet, puis actualiser l’application avant toute déclaration.</p>}
     {frequent && <p className="loss-alert"><strong>Pertes fréquentes ou élevées :</strong> {week.count} déclaration(s) sur les 7 derniers jours,
       valeur de vente {fcfa(week.saleAmount)}. Vérifiez les causes avec l’équipe.</p>}
     {losses.length ? <div className="loss-list">{losses.map(m => {
@@ -49,7 +46,6 @@ export function LossSection({ date, managerId, notify, readOnly = false }: {
     {readOnly
       ? <p className="form-note">Point validé ou journée clôturée : les casses et fuites de cette journée ne peuvent plus être déclarées ici.</p>
       : <Button type="button" variant="secondary" icon={Plus}
-          blocked={!installed ? { title: 'Casses et fuites à installer', reason: 'La base ne dispose pas encore de la mise à jour « casses et fuites ».', steps: ['Demandez à l’administrateur d’exécuter le fichier SQL complet dans Supabase, puis actualisez l’application.'] } : undefined}
           onClick={() => setOpen(true)}>Déclarer une casse ou une fuite</Button>}
     {open && <LossForm date={date} managerId={managerId} close={() => setOpen(false)} notify={notify} />}
   </section>;

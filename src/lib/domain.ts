@@ -389,13 +389,13 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       if(modern)integer(s.paymentDelayDays??5,'Délai de paiement',90);
       data.settings = s; detail = 'Paramètres de l’établissement'; break;
     }
-    case 'profile.role': throw new Error('La gestion des comptes nécessite une connexion Supabase.');
+    case 'profile.role': throw new Error('La gestion des comptes nécessite une connexion en ligne.');
     case 'manager.allocate': {
       const c=command.payload;integer(c.sobebra,'Sobebra');integer(c.other,'Autres produits');integer(c.expected,'Solde attendu');dateValid(c.date);ensure(c.note.trim().length>=5,'Expliquez la répartition du solde.');const b=managerFamilyBalance(data,c.managerId);ensure(b.pendingCount===0,'Terminez les prises en attente avant de répartir le solde.');ensure(b.merchandise===c.expected&&c.sobebra+c.other===b.unallocated,'Le solde a changé ou la répartition ne correspond pas au montant non classé.');data.managerLedger.push({id:c.id,managerId:c.managerId,date:c.date,kind:'family_allocation',merchandiseDelta:0,sobebraDelta:c.sobebra,otherDelta:c.other,cashDelta:0,momoDelta:0,employeeDebt:0,note:c.note});detail=c.note;break;
     }
     case 'stock.loss': {
       const c = command.payload; dateValid(c.date); integer(c.quantity, 'Quantité');
-      ensure(data.lossVersion === 1, 'Installez la mise à jour « casses et fuites » du fichier SQL complet avant de déclarer une casse ou une fuite.');
+      ensure(data.lossVersion === 1, 'Actualisez l’application ou reconnectez-vous pour continuer.');
       ensure(c.quantity > 0, 'Indiquez la quantité cassée ou perdue (au moins 1).');
       ensure(c.reason === 'casse' || c.reason === 'fuite', 'Choisissez le motif : casse ou fuite.');
       ensure(c.source === 'reserve' || c.source === 'counter', 'Indiquez où la perte a eu lieu : réserve ou comptoir.');
@@ -435,7 +435,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       detail = `${product.name} · ${label} · −${c.quantity}`; break;
     }
     case 'stock.reserve': {
-      ensure(data.reserveVersion === 1, 'Installez la mise à jour du stock en réserve.');
+      ensure(data.reserveVersion === 1, 'Actualisez l’application ou reconnectez-vous pour continuer.');
       const p = command.payload; dateValid(p.date); integer(p.actual, 'Réserve');
       const product = productOf(data, p.productId);
       ensure(p.note.trim().length >= 3 && p.actual <= product.stock, 'La réserve comptée doit être comprise entre zéro et le stock total du bar. Indiquez un motif.');
@@ -471,7 +471,7 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
         // et des casses/fuites déclarées : seul l'écart nouveau, inexpliqué,
         // sur le comptoir est imputé, jamais la réserve du promoteur.
         ensure(profile.role === 'admin', 'Seul l’administrateur peut valider l’inventaire du comptoir et imputer un manquant au gérant.');
-        ensure(data.inventoryCycleVersion === 1, 'Installez la mise à jour « cycle d’inventaire » (fichier SQL complet) avant de valider un inventaire avec imputation.');
+        ensure(data.inventoryCycleVersion === 1, 'Actualisez l’application ou reconnectez-vous pour continuer.');
         integer(p.actualSobebra ?? -1, 'Valeur Sobebra comptée'); integer(p.actualOther ?? -1, 'Valeur autres produits comptée');
         ensure((p.actualSobebra || 0) + (p.actualOther || 0) === p.actual, 'La valeur comptée doit égaler Sobebra + autres produits.');
         const fam = managerFamilyBalance(data, managerId);

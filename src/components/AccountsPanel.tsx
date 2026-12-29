@@ -28,7 +28,7 @@ export function AccountsPanel({ notify }: { notify: (message: string) => void })
     <section className="panel">
       <SectionTitle title="Comptes de l’établissement" description="Créez les identifiants de votre équipe et attribuez les droits de chaque personne."
         action={<Button icon={Plus} blocked={demo ? demoProblem : synchronizationProblems(online, needsAuthentication)} onClick={() => setCreating(true)}>Créer un compte</Button>} />
-      {demo ? <div className="panel-note"><Badge tone="orange">Démonstration locale</Badge><p>La création de vrais comptes est disponible sur le site connecté à Supabase.</p></div> : <>
+      {demo ? <div className="panel-note"><Badge tone="orange">Démonstration locale</Badge><p>La création de vrais comptes est disponible sur le site en ligne.</p></div> : <>
         <div className="table-scroll secondary-section"><table><thead><tr><th>Utilisateur</th><th>Accès</th><th>Rôle</th></tr></thead><tbody>
           {profiles.map(p => <tr key={p.id}>
             <td><div className="person-cell"><Avatar name={p.name} size="sm" /><strong>{p.name}{p.id === profile.id ? ' (vous)' : ''}</strong></div></td>

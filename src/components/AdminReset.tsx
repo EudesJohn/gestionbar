@@ -18,9 +18,9 @@ export function AdminReset({ notify }: { notify: (message: string) => void }) {
 
   const problems = [
     demo && demoProblem,
-    !online && { title: 'Connexion nécessaire', reason: 'La suppression de la base doit être confirmée par le serveur.', steps: ['Rétablissez Internet, synchronisez les opérations en attente, puis réessayez.'] },
+    !online && { title: 'Connexion nécessaire', reason: 'Cette suppression nécessite une connexion Internet.', steps: ['Rétablissez Internet, synchronisez les opérations en attente, puis réessayez.'] },
     needsAuthentication && { title: 'Session à renouveler', reason: 'Votre session doit être active pour supprimer les données.', steps: ['Reconnectez-vous avec votre compte administrateur, puis réessayez.'] },
-    pending.length > 0 && { title: 'Opérations à synchroniser', reason: `${pending.length} opération(s) attendent encore une confirmation sur cet appareil.`, steps: ['Synchronisez ou vérifiez les opérations en attente avant de supprimer la base.'], action: { label: 'Vérifier les opérations en attente', target: { modal: 'queue' as const } } },
+    pending.length > 0 && { title: 'Opérations à synchroniser', reason: `${pending.length} opération(s) attendent encore une confirmation sur cet appareil.`, steps: ['Synchronisez ou vérifiez les opérations en attente avant cette suppression.'], action: { label: 'Vérifier les opérations en attente', target: { modal: 'queue' as const } } },
     (busy || working) && busyProblem,
   ];
 
@@ -32,28 +32,28 @@ export function AdminReset({ notify }: { notify: (message: string) => void }) {
   const reset = async () => {
     setWorking(true); setError('');
     try {
-      if (!supabase || demo) throw new Error('La suppression de la base est disponible uniquement sur le site connecté.');
+      if (!supabase || demo) throw new Error('La suppression des données est disponible uniquement sur le site en ligne.');
       if (!online || needsAuthentication) throw new Error('Reconnectez-vous avec Internet pour supprimer les données.');
-      if (pending.length) throw new Error('Synchronisez les opérations en attente avant de supprimer la base.');
+      if (pending.length) throw new Error('Synchronisez les opérations en attente avant cette suppression.');
       const { error: rpcError } = await supabase.rpc('admin_reset_data', { p_confirmation: confirmation });
       if (rpcError) {
         if (/admin_reset_data|schema cache|Could not find the function/i.test(rpcError.message)) {
-          throw new Error('Installez la mise à jour SQL « suppression des données » dans Supabase avant d’utiliser ce bouton.');
+          throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
         }
         throw new Error(rpcError.message);
       }
       await sync();
       setOpened(false); setConfirmation('');
-      setMessage('Base vidée. Les comptes administrateur et les produits sont conservés ; le stock est remis à zéro.');
-      notify('Base de données vidée : administrateurs et produits conservés.');
+      setMessage('Données supprimées. Les comptes administrateur et les produits sont conservés ; le stock est remis à zéro.');
+      notify('Données supprimées : administrateurs et produits conservés.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Suppression impossible.'); }
     finally { setWorking(false); }
   };
 
   return <>
     <section className="panel">
-      <SectionTitle title="Supprimer les données de la base" description="Réinitialise l’établissement pour repartir sur des données propres. Cette action est définitive et réservée à l’administrateur." action={<ShieldAlert size={20} />} />
-      {demo && <div className="panel-note"><Badge tone="orange">Démonstration locale</Badge><p>La suppression réelle de la base est disponible sur le site connecté à Supabase.</p></div>}
+      <SectionTitle title="Supprimer les données de l’établissement" description="Réinitialise l’établissement pour repartir sur des données propres. Cette action est définitive et réservée à l’administrateur." action={<ShieldAlert size={20} />} />
+      {demo && <div className="panel-note"><Badge tone="orange">Démonstration locale</Badge><p>La suppression réelle des données est disponible sur le site en ligne.</p></div>}
       {message && <div className="panel-note"><div className="success-box" role="status">{message}</div></div>}
       <div className="info-box" style={{ margin: '0 22px 22px' }}>
         <ShieldAlert size={20} />
@@ -63,10 +63,10 @@ export function AdminReset({ notify }: { notify: (message: string) => void }) {
         </div>
       </div>
       <div className="form-footer" style={{ padding: '0 22px 22px' }}>
-        <Button variant="danger" icon={Trash2} blocked={problems} disabled={working} onClick={open}>Supprimer les données de la base</Button>
+        <Button variant="danger" icon={Trash2} blocked={problems} disabled={working} onClick={open}>Supprimer les données de l’établissement</Button>
       </div>
     </section>
-    {opened && <Modal title="Confirmer la suppression de la base" description="Cette opération efface toutes les données opérationnelles sans possibilité de retour." onClose={() => !working && setOpened(false)}>
+    {opened && <Modal title="Confirmer la suppression des données" description="Cette opération efface toutes les données opérationnelles sans possibilité de retour." onClose={() => !working && setOpened(false)}>
       <form onSubmit={event => { event.preventDefault(); void reset(); }}>
         <div className="modal-body">
           <div className="info-box"><ShieldAlert size={20} /><p>Seuls les comptes administrateur et les produits seront conservés. Le stock de chaque produit sera remis à zéro. Demandez aux autres appareils de synchroniser puis de fermer leurs opérations avant de continuer.</p></div>

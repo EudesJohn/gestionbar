@@ -149,12 +149,12 @@
       "Téléchargez Fiche journalière PDF pour imprimer les noms de toutes les serveuses, le cash, le Momo, les manquants, les dettes clients, les repos, les absences et les totaux.",
       "Pour corriger une opération, ouvrez Corrections · 5 h dans le menu. La liste affiche l’enregistrement initial, l’heure limite et les minutes restantes. Choisissez Modifier ou Supprimer, renseignez un motif de 5 à 500 caractères et confirmez. Vous pouvez corriger un point déjà validé dans ce délai si les opérations liées restent cohérentes.",
       "Le délai couvre les points individuels, prises, présences, points de journée et quantités produits, remises au gérant, répartitions de stock, approvisionnements, inventaires, dépôts, dettes manuelles, remboursements, punitions, absences de paie, primes, paiements et corrections de paie. Les dettes automatiques se corrigent depuis leur point ou sanction d’origine.",
-      "Les corrections recalculent les opérations liées : stock, argent, dettes, points et paie. Si une opération suivante ne peut plus être validée, le serveur refuse la correction et conserve toutes les données. Vérifiez la saisie liée indiquée avant de réessayer.",
+      "Les corrections recalculent les opérations liées : stock, argent, dettes, points et paie. Si une opération suivante ne peut plus être validée, la correction est refusée et conserve toutes les données. Vérifiez la saisie liée indiquée avant de réessayer.",
       "L’original, l’auteur, le motif et les versions précédentes restent dans l’historique. Les anciens bulletins sont consultables comme archives avant correction ; les rapports utilisent les données corrigées."
     ],
     "checks": [
       "À partir de l’activation du pointage, la clôture exige une situation pour toute l’équipe approuvée, même les jours sans vente. Le jour de repos habituel est bloquant avec repos obligatoire ; le repos est refusé les autres jours et une absence entraîne une retenue de 1 000 FCFA par jour.",
-      "Les 5 heures commencent à la première confirmation de l’opération par le serveur. Modifier la saisie ne relance jamais ce délai. À l’heure limite, la modification et la suppression sont interdites pour tous les comptes, administrateur compris.",
+      "Les 5 heures commencent à la première confirmation de l’opération. Modifier la saisie ne relance jamais ce délai. À l’heure limite, la modification et la suppression sont interdites pour tous les comptes, administrateur compris.",
       "Une correction nécessite Internet, une session active et aucune opération en attente. Elle n’est pas placée dans la file hors connexion : synchronisez d’abord vos saisies. Les écritures antérieures à l’activation du journal ne reçoivent pas un nouveau délai.",
       "Les dossiers du personnel, le catalogue, les comptes utilisateurs et les paramètres restent modifiables au-delà de 5 heures. Les anciennes opérations conservent leurs références et tarifs."
     ],
@@ -257,7 +257,7 @@
       "Les versions précédentes restent consultables après une correction. Sélectionnez-les pour comprendre ce qui était validé à chaque étape."
     ],
     "checks": [
-      "Un document marqué provisoire contient des opérations locales qui attendent la confirmation du serveur.",
+      "Un document marqué provisoire contient des opérations locales qui attendent leur confirmation.",
       "Une version historique reste telle qu’elle était lors de sa création ; choisissez la dernière version pour voir les derniers versements."
     ],
     "example": "Après un versement partiel, choisissez la version la plus récente pour transmettre le bulletin avec le bon reste dû."
@@ -321,7 +321,7 @@
     ],
     "checks": [
       "Ne videz pas les données du navigateur et ne désinstallez pas l’application tant que des opérations attendent la synchronisation.",
-      "Les soldes et documents avec opérations en attente sont provisoires. Les droits et calculs sont revérifiés par le serveur lors de l’envoi.",
+      "Les soldes et documents avec opérations en attente sont provisoires. Les droits et calculs sont revérifiés lors de l’envoi.",
       "La création de comptes, le changement du mot de passe temporaire à la première connexion et les changements d’identifiants nécessitent Internet."
     ],
     "example": "Trois fiches saisies pendant une coupure restent sur le téléphone. Au retour du réseau, attendez que l’indication des opérations en attente disparaisse avant de changer d’appareil."

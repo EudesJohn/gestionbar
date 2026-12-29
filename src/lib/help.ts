@@ -71,7 +71,7 @@ const actionRules: Rule[] = [
   [/reessayer cette operation/, 'Renvoie cette opération après correction de la cause du refus, puis reprend les suivantes dans l’ordre. Internet et une session active sont nécessaires. Si le refus persiste, son motif reste visible.', 'offline'],
   [/synchroniser|reessayer|actualiser|verifier mon acces/, 'Recharge les données et tente d’envoyer les opérations en attente. Internet et une session valide sont nécessaires. Un refus laisse un motif à consulter.', 'offline'],
   [/retirer cette operation refusee/, 'Retire uniquement cette opération refusée de la file locale. Lisez le motif et vérifiez les opérations qui en dépendent avant toute ressaisie.', 'offline'],
-  [/^verifier$/, 'Ouvre la liste des opérations conservées sur cet appareil qui attendent la confirmation du serveur. Consultez le motif si l’envoi est bloqué.', 'offline'],
+  [/^verifier$/, 'Ouvre la liste des opérations conservées sur cet appareil qui attendent leur confirmation. Consultez le motif si l’envoi est bloqué.', 'offline'],
   [/se reconnecter|se connecter|deverrouiller hors connexion/, 'Utilise votre nom d’utilisateur (ou votre adresse e-mail pour un administrateur) et votre mot de passe. Hors connexion, l’appareil doit avoir été préparé par une première connexion en ligne ; la durée d’accès local est limitée à 30 jours.', 'start'],
   [/ouvrir les donnees locales/, 'Ouvre les données déjà enregistrées sur cet appareil avec votre mot de passe, si un accès local valide existe. La première connexion doit être faite avec Internet.', 'offline'],
   [/se deconnecter|changer de compte/, 'Ferme votre session et verrouille l’accès local. Les opérations en attente restent sur cet appareil ; revenez avec le même compte pour les synchroniser.', 'start'],
@@ -105,13 +105,13 @@ const errorRules: [RegExp, string, string, string?][] = [
   [/renseignez le point de chaque|situation.*renseigner|presence.*incomplet/, 'Renseignez la situation de toutes les serveuses de la journée : travail, repos ou absence. Pour chaque serveuse qui a travaillé, enregistrez son point individuel avant de valider la journée.', 'daily'],
   [/autres produits.*depasse.*total/, 'Corrigez la valeur des autres produits vendus : elle doit être comprise entre zéro et le total de la journée. Sobebra est calculé par différence.', 'closure'],
   [/limite de 20|maximum 20/, 'Une fiche est limitée à 20 dettes clients. Complétez les lignes déjà présentes ou retirez une ligne inutile avant d’en ajouter une autre.', 'daily'],
-  [/mise a jour.*point de la journee/, 'La base ne dispose pas encore de la nouvelle saisie des prises et du point. Exécutez le fichier SQL complet fourni pour cette version, puis reconnectez-vous.', 'closure', 'Supabase SQL Editor : supabase/livraison_complete.sql.'],
+  [/mise a jour.*point de la journee/, 'Actualisez l’application ou reconnectez-vous pour continuer.', 'closure', 'Point de la journée.'],
   [/point de cette.*deja enregistre|rapport produits.*deja enregistre/, 'Ces montants ont déjà été validés. Consultez le point existant et ses prises ; une correction financière nécessite une régularisation par l’administrateur.', 'closure', 'Point de la journée de la date concernée.'],
   [/total rapporte et justifie depasse|total declare depasse|total remis et justifie depasse/, 'Le cash, le Mobile Money, les dépenses et les crédits dépassent le total de toutes les prises de cette serveuse. Corrigez les montants rapportés ou justifiés dans le point de la journée.', 'closure', 'Cash, Mobile Money, dépenses et crédits de la serveuse.'],
   [/nom de produit de 2 a 150/, 'Le nom du produit doit contenir entre 2 et 150 caractères. Raccourcissez ou complétez ce nom avant d’enregistrer.', 'products', 'Champ « Nom du produit » du catalogue.'],
   [/nom de 2 a 150/, 'Le nom de la serveuse doit contenir entre 2 et 150 caractères. Raccourcissez ou complétez ce nom avant d’enregistrer.', 'team', 'Champ « Nom et prénoms » du personnel.'],
   [/quantite du tarif|prix ou quantite du tarif/, 'La quantité couverte par le prix doit être un nombre entier de 1 à 1 000 et le prix doit être un montant entier positif. Corrigez le tarif du produit.', 'products', 'Champs « Prix pour », « Quantité du tarif » et « Prix de vente » du produit.'],
-  [/prix par lot/, 'La base doit être mise à jour pour enregistrer les prix par lot. Demandez à l’administrateur d’installer la mise à jour SQL « prix par lot », puis actualisez l’application.', 'products', 'Mise à jour du catalogue par l’administrateur.'],
+  [/prix par lot/, 'Actualisez l’application ou reconnectez-vous pour continuer.', 'products', 'Prix par lot dans le catalogue.'],
   [/ce produit existe deja/, 'Un produit porte déjà ce nom dans le catalogue. Retrouvez cette référence pour la modifier ou choisissez un nom distinct.', 'products', 'Champ « Nom du produit » du catalogue.'],
   [/total declare depasse|total remis et justifie depasse/, 'Le cash, le Mobile Money, les dépenses et les crédits additionnés dépassent le montant de la fiche. Corrigez ces montants en les comparant à la marchandise prise ou aux ventes indiquées.', 'daily', 'Champs Cash remis, Mobile Money remis, Dépenses justifiées et Crédit client de la fiche.'],
   [/depot depasse|depot ne peut pas depasser/, 'Le montant du dépôt dépasse les fonds disponibles. Vérifiez le montant et le mode Cash ou Mobile Money sélectionné.', 'manager', 'Montant et mode du dépôt dans « Compte du gérant ».'],
@@ -138,7 +138,7 @@ const errorRules: [RegExp, string, string, string?][] = [
   [/fiche existe deja|fiche.*déjà.*serveuse|a deja une fiche|a déjà une fiche/, 'Une fiche validée existe déjà pour cette serveuse à cette date. Consultez « Fiche du jour » et ouvrez la fiche existante.', 'daily'],
   [/serveuse.*non active|serveuse.*introuvable|serveuse.*pas en service/, 'Cette serveuse n’est pas disponible ou n’est pas en service à la date choisie. Vérifiez la date et son dossier.', 'team'],
   [/date invalide|date ne peut pas etre dans le futur|date ne peut pas être dans le futur/, 'La date doit être valide et ne peut pas être postérieure à aujourd’hui. Corrigez la date de la fiche.', 'daily'],
-  [/gerant connecte|compte connecte.*gerer cette fiche/, 'La fiche doit être rattachée à la personne connectée. Vérifiez votre connexion et demandez à l’administrateur d’installer la mise à jour SQL « gérant connecté » si elle est signalée.', 'start', 'Nom de la personne connectée affiché sur la fiche et mise à jour de la base.'],
+  [/gerant connecte|compte connecte.*gerer cette fiche/, 'La fiche doit être rattachée à la personne connectée. Vérifiez votre connexion, puis actualisez l’application ou reconnectez-vous.', 'start', 'Nom de la personne connectée affiché sur la fiche.'],
   [/compte gerant|compte gérant|selectionnez le gerant|sélectionnez le gérant/, 'Le compte rattaché à cette opération n’est pas disponible. Vérifiez le nom de la personne connectée et demandez à l’administrateur de contrôler son accès.', 'manager'],
   [/session.*expiree|session.*expirée|reconnectez-vous/, 'La session de connexion a expiré. Reconnectez-vous, puis renvoyez l’opération depuis « Vérifier » si elle est en attente.', 'start'],
   [/connexion internet|connectez-vous a internet|connectez-vous à internet/, 'Cette opération nécessite une connexion Internet. Rétablissez la connexion puis réessayez.', 'offline'],
@@ -151,11 +151,10 @@ export function errorHelp(message: string, fallback = 'start'): HelpContent {
   const match = errorRules.find(([pattern]) => pattern.test(text));
   return {
     title: 'Cause du message et correction',
-    body: match?.[1] || 'Le message ci-dessous est le motif disponible. Il ne permet pas de déterminer une cause plus précise. Vérifiez les informations citées et transmettez ce message à l’administrateur si le problème persiste.',
+    body: match?.[1] || 'Vérifiez les informations saisies et votre connexion, actualisez l’application, puis réessayez. Vos données et vos opérations en attente sont conservées sur cet appareil.',
     section: match?.[2] || fallback,
     details: [
       { label: 'Où vérifier', value: match?.[3] || guide.find(chapter => chapter.id === (match?.[2] || fallback))?.title || 'Opération et champs indiqués dans le message.' },
-      { label: 'Message exact', value: message },
     ],
   };
 }

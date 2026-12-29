@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { supabase } from './lib/supabase';
 import { createDemoData, emptyData,upgradeDemoData } from './lib/seed';
 import { allowed, applyCommand } from './lib/domain';
+import { mergeVersionFlags } from './lib/snapshot-versions';
 import { applyLocalCommand, projectPending, referenceForDebt, resolveCommand } from './lib/offline';
 import { uid } from './lib/format';
 import { loginEmail } from './lib/account-identity';
@@ -86,7 +87,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (rpcError) throw new RemoteError(rpcError.message, status, rpcError.code);
     const snapshot = result as Snapshot;
     if (!snapshot || !['admin', 'manager'].includes(snapshot.profile.role) || snapshot.data.securityVersion !== 1) {
-      throw new RemoteError('La mise à jour de sécurité de la base est nécessaire avant de continuer.', 403);
+      throw new RemoteError('Reconnectez-vous pour continuer.', 403);
     }
     return snapshot;
   }, []);
@@ -96,10 +97,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await clearSnapshot(who); await signOut();
     } else if (expired(e)) {
       setAuthentication(false);
-    } else if (transient(e)) {
-      setOnline(false);
+    } else if (transient(e) || !navigator.onLine) {
+      // Simple attente de synchronisation : pas d'alerte rouge, le bandeau
+      // hors connexion / en attente suffit et le travail continue.
+      setOnline(false); setError(''); return;
     }
-    setError(e instanceof Error ? e.message : 'Serveur indisponible. Les opérations restent enregistrées sur cet appareil.');
+    setError(e instanceof Error ? safeError(e.message) : 'L’opération n’a pas pu être terminée. Vos opérations restent enregistrées sur cet appareil.');
   }, [setAuthentication, signOut]);
 
   // Serialize IndexedDB + RPC writes across tabs as well as within this React tree.
@@ -137,7 +140,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const list = await listQueue(who);
       for (const item of list) {
         if (who !== owner.current || token !== generation.current) return;
-        if (item.error) { setError(`Une opération doit être vérifiée : ${item.error}`); break; }
+        if (item.error) { setError(`Une opération doit être vérifiée : ${safeError(item.error)}`); break; }
         let command: Command;
         try { command = resolveCommand(item, remote.data); }
         catch (e) { await updateQueue(who, item.id, (e as Error).message); break; }
@@ -148,7 +151,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const failure = new RemoteError(rpcError.message, status, rpcError.code);
           if (expired(failure) || denied(failure) || transient(failure)) throw failure;
           await updateQueue(who, item.id, failure.message);
-          setError(`Une opération reste à vérifier : ${failure.message}`); break;
+          setError(`Une opération reste à vérifier : ${safeError(failure.message)}`); break;
         }
         remote = await readRemote();
         if (who !== owner.current || token !== generation.current) return;
@@ -253,7 +256,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     channel.onmessage = event => {
       if (event.data?.owner !== owner.current || lock.current) return;
       const who = owner.current;
-      void readSnapshot(who).then(snapshot => { if (snapshot) return showSnapshot(snapshot, who); }).catch(() => undefined);
+      void readSnapshot(who).then(snapshot => { if (snapshot) return showSnapshot(base.current ? { ...snapshot, data: mergeVersionFlags(snapshot.data, base.current.data) } : snapshot, who); }).catch(() => undefined);
     };
     return () => { channel.close(); broadcast.current = null; };
   }, [profile?.id, showSnapshot]);
@@ -278,12 +281,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const execute = async (command: Command): Promise<'saved' | 'queued'> => exclusive(async () => {
     const who = owner.current;
     // Another tab may have changed the shared queue while this tab was in the background.
-    if (supabase) { const cached = await readSnapshot(who); if (cached) await showSnapshot(cached, who); }
+    if (supabase) { const cached = await readSnapshot(who); if (cached) await showSnapshot(base.current ? { ...cached, data: mergeVersionFlags(cached.data, base.current.data) } : cached, who); }
     const current = stateRef.current;
     if (!current.profile) throw new Error('Connectez-vous pour continuer.');
     if (!allowed(current.profile, command.type)) throw new Error('Votre rôle ne permet pas cette action.');
     if (supabase && (command.type === 'operation.edit' || command.type === 'operation.delete')) {
-      if (current.data.correctionVersion !== 1) throw new Error('Installez la mise à jour SQL « corrections dans les 5 heures ».');
+      if (current.data.correctionVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
       if (!navigator.onLine || !authenticated.current) throw new Error('Reconnectez-vous avec Internet pour corriger cette opération.');
       if ((await listQueue(who)).length) throw new Error('Synchronisez les opérations en attente avant cette correction.');
       const requestId = uid();
@@ -298,19 +301,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       broadcast.current?.postMessage({ owner: who });
       return 'saved';
     }
-    if (supabase && ['day.employee','day.finalize'].includes(command.type) && current.data.dailyReceiptVersion !== 1) throw new Error('Installez la mise à jour « points directs des serveuses » du fichier SQL complet avant cette opération.');
-    if (supabase && ['manager.entrust','stock.reserve'].includes(command.type) && current.data.featureVersion===4 && current.data.reserveVersion!==1) throw new Error('Installez la mise à jour « stock en réserve » du fichier SQL complet avant cette opération.');
-    if (supabase && command.type === 'stock.loss' && current.data.lossVersion !== 1) throw new Error('Installez la mise à jour « casses et fuites » du fichier SQL complet avant de déclarer une casse ou une fuite.');
-    if (supabase && command.type === 'manager.inventory' && command.payload.chargeShortage && current.data.inventoryCycleVersion !== 1) throw new Error('Installez la mise à jour « cycle d’inventaire » du fichier SQL complet avant de valider un inventaire avec imputation.');
-    if (supabase && (['employee.approve','employee.reject','attendance.correct','manager.allocate'].includes(command.type) || (command.type === 'employee.create' && current.profile.role === 'manager')) && current.data.dailyControlVersion !== 1) throw new Error('Installez la mise à jour « pointage, embauches et familles de stock » dans le fichier SQL complet avant cette opération.');
-    if (supabase && command.type === 'day.close' && current.data.dailyControlVersion !== 1 && (command.payload.attendance?.length || current.data.dailyControlVersion)) throw new Error('Installez la mise à jour « pointage, embauches et familles de stock » dans le fichier SQL complet avant de clôturer cette journée.');
-    if (supabase && command.type === 'sheet.issue' && current.data.dailyCollectionVersion !== 1) throw new Error('Installez la mise à jour « point de la journée » dans la base avant d’enregistrer les produits pris.');
-    if (supabase && (command.type === 'day.products' || (command.type === 'day.close' && command.payload.collections?.length)) && current.data.dailyCollectionVersion !== 1) throw new Error('Installez la mise à jour « point de la journée » dans la base avant de valider ce point.');
-    if (supabase && command.type === 'sheet.create' && command.payload.managerAssignment === 'connected' && current.data.connectedManagerVersion !== 1) throw new Error('Installez la mise à jour « gérant connecté » dans la base avant de valider cette fiche.');
-    if (supabase && (command.type === 'product.create' || command.type === 'product.update') && (command.payload.priceQuantity ?? 1) > 1 && current.data.pricingVersion !== 1) throw new Error('Installez la mise à jour « prix par lot » dans la base avant d’enregistrer ce tarif.');
+    if (supabase && ['day.employee','day.finalize'].includes(command.type) && current.data.dailyReceiptVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && ['manager.entrust','stock.reserve'].includes(command.type) && current.data.featureVersion===4 && current.data.reserveVersion!==1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && command.type === 'stock.loss' && current.data.lossVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && command.type === 'manager.inventory' && command.payload.chargeShortage && current.data.inventoryCycleVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && (['employee.approve','employee.reject','attendance.correct','manager.allocate'].includes(command.type) || (command.type === 'employee.create' && current.profile.role === 'manager')) && current.data.dailyControlVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && command.type === 'day.close' && current.data.dailyControlVersion !== 1 && (command.payload.attendance?.length || current.data.dailyControlVersion)) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && command.type === 'sheet.issue' && current.data.dailyCollectionVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && (command.type === 'day.products' || (command.type === 'day.close' && command.payload.collections?.length)) && current.data.dailyCollectionVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && command.type === 'sheet.create' && command.payload.managerAssignment === 'connected' && current.data.connectedManagerVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
+    if (supabase && (command.type === 'product.create' || command.type === 'product.update') && (command.payload.priceQuantity ?? 1) > 1 && current.data.pricingVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
     if (supabase && base.current && !hasOfflineAccess(base.current)) throw new Error('Renouvelez votre accès avec une connexion Internet.');
     if (supabase && command.type === 'profile.role' && (!navigator.onLine || !authenticated.current)) throw new Error('La modification des droits nécessite une connexion Internet et une session active.');
-    if (supabase && (command.type.startsWith('manager.') || (command.type === 'sheet.create' && command.payload.mode === 'amount')) && current.data.calculationVersion !== 3) throw new Error('Installez la migration « saisie en montants » avant cette opération.');
+    if (supabase && (command.type.startsWith('manager.') || (command.type === 'sheet.create' && command.payload.mode === 'amount')) && current.data.calculationVersion !== 3) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
     if (!supabase) {
       const next = applyCommand(current.data, command, current.profile);
       const snapshot = { data: next, profile: current.profile, profiles: demoProfiles };
@@ -328,7 +331,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await addQueue(who, item); await showSnapshot(base.current!, who);
     broadcast.current?.postMessage({ owner: who });
     if (navigator.onLine && authenticated.current) await synchronize();
-    if (owner.current !== who) throw new Error('L’accès serveur a été refusé. Votre opération reste conservée sur cet appareil.');
+    if (owner.current !== who) throw new Error('L’accès a été refusé. Votre opération reste conservée sur cet appareil.');
     return (await listQueue(who)).some(q => q.id === item.id) ? 'queued' : 'saved';
   });
 
@@ -363,7 +366,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Replay those requests before allowing a locally detected duplicate to be discarded.
         for (const item of list) if (!item.serverCommand && !item.debtReference) await saveQueuedCommand(login.user.id, { ...item, serverCommand: item.command });
       }
-      const snapshot = list.length && cached?.profile.role === remote.profile.role ? cached : remote;
+      const snapshot = list.length && cached?.profile.role === remote.profile.role
+        ? { ...cached, data: mergeVersionFlags(cached.data, remote.data) } : remote;
       snapshot.profile = remote.profile; snapshot.profiles = remote.profiles;
       snapshot.offlineAccess = { email: login.user.email!.toLowerCase(), verifiedAt: Date.now() };
       await saveSnapshot(login.user.id, snapshot);

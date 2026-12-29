@@ -75,7 +75,7 @@ export function AdminCredentials({ notify }: { notify: (message: string) => void
         <div className="settings-fields">
           <Field label="Nouvelle adresse e-mail"><Input type="email" value={email} onChange={e => { emailEdited.current = true; setEmail(e.target.value); }} maxLength={254} autoComplete="email" required disabled={!!busy || demo} blocked={lockedReason} /></Field>
           <Field label="Mot de passe actuel pour l’e-mail"><Input type="password" value={emailPassword} onChange={e => setEmailPassword(e.target.value)} autoComplete="current-password" required disabled={!!busy || demo} blocked={lockedReason} /></Field>
-          <p className="form-note">La nouvelle adresse sera active après validation des liens de confirmation envoyés par Supabase.</p>
+          <p className="form-note">La nouvelle adresse sera active après validation des liens de confirmation envoyés par e-mail.</p>
         </div><div className="form-footer"><Button type="submit" blocked={[...accountProblems, (!email || email.trim().toLowerCase() === currentEmail.toLowerCase()) && { title: 'Nouvelle adresse à renseigner', reason: !email ? 'La nouvelle adresse e-mail est vide.' : 'Cette adresse est déjà celle de votre compte.', steps: ['Indiquez la nouvelle adresse souhaitée et votre mot de passe actuel.'] }]}>{busy === 'email' ? 'Enregistrement…' : 'Modifier mon e-mail'}</Button></div>
       </form>
       <form className="panel settings-form" onSubmit={e => { e.preventDefault(); void update('password'); }}>

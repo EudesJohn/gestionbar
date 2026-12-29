@@ -42,7 +42,7 @@ export function checkLegacyCorrectionWindow(data: Data, command: BusinessCommand
 
 type Apply = (data: Data, command: Command, profile: Profile, options?: { uid: () => string; now: string; replay?: boolean }) => Data;
 export function applyOperationCorrection(source: Data, command: Extract<Command, { type: 'operation.edit' | 'operation.delete' }>, profile: Profile, options: { uid: () => string; now: string } | undefined, apply: Apply): Data {
-  if (source.correctionVersion !== 1) throw new Error('La mise à jour des corrections dans les 5 heures doit être installée.');
+  if (source.correctionVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
   const records = structuredClone(source.operations || []) as LocalOperation[];
   const index = records.findIndex(row => row.id === command.payload.id);
   const operation = records[index];
@@ -54,7 +54,7 @@ export function applyOperationCorrection(source: Data, command: Extract<Command,
   if (command.payload.reason.trim().length < 5 || command.payload.reason.trim().length > 500) throw new Error('Indiquez un motif de correction de 5 à 500 caractères.');
   // Only the demo has replay snapshots. The connected store executes these
   // commands online directly and never queues an expiring correction.
-  if (!operation.beforeData) throw new Error('Connectez-vous à Internet pour corriger cette opération avec le serveur.');
+  if (!operation.beforeData) throw new Error('Connectez-vous à Internet pour corriger cette opération.');
   const before = structuredClone(operation.command);
   const originalAuthor = operation.author === profile.id ? profile : {id:operation.author,name:'Auteur de la saisie',role:managerOperations.has(operation.command.type)?'manager' as const:'admin' as const};
   if (command.type === 'operation.edit') {

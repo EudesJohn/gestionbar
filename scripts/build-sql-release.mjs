@@ -68,6 +68,7 @@ const stages = [
   { file: '202612200024_release_rest_and_settings.sql', installed: [column('employees','release_status'),column('employees','release_reason'),routine('apply_command_pre_release(uuid,jsonb)'),routine('get_snapshot_pre_release()'),`not (${column('bar_settings','closing_time')})`] },
   { file: '202612290025_stock_losses.sql', installed: [column('stock_movements','loss_reason'),column('stock_movements','loss_source'),column('inventory_lines','losses'),routine('apply_command_pre_loss(uuid,jsonb)'),routine('get_snapshot_pre_loss()')] },
   { file: '202612290026_inventory_cycle.sql', installed: [column('manager_inventories','expected_sobebra'),column('debts','manager_inventory_id'),routine('apply_command_pre_manager_inventory(uuid,jsonb)'),routine('get_snapshot_pre_inventory_cycle()')] },
+  { file: '202612290027_friendly_errors.sql', installed: [`position('operation_mode()=''rollback''' in pg_get_functiondef('public.classify_manager_ledger_family()'::regprocedure))>0`] },
 ];
 
 function migrationBody(sql, name) {
@@ -78,7 +79,7 @@ function migrationBody(sql, name) {
 }
 
 export async function buildSqlRelease() {
-  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 026.
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 027.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -159,7 +160,7 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-    'Livraison SQL 006 a 026 terminee' as resultat,
+    'Livraison SQL 006 a 027 terminee' as resultat,
    not exists(select 1 from information_schema.columns where table_schema='public' and table_name='bar_settings' and column_name='closing_time') as heure_cloture_supprimee_ok,
    public.priced_amount(3, 1000, 3) = 1000 as lot_trois_ok,
    public.priced_amount(6, 1000, 3) = 2000 as lot_six_ok,
