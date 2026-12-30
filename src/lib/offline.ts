@@ -18,6 +18,7 @@ export const commandLabels: Record<Command['type'], string> = {
   'stock.receipt.reverse':'Annulation de livraison','inventory.reverse':'Annulation de comptage',
   'consignment.create':'Boissons consignées','consignment.withdraw':'Retrait de boissons consignées','consignment.cancel':'Annulation de consignation',
   'stock.loss.decide':'Approbation d’une casse ou fuite','consignment.decide':'Approbation d’une consignation',
+  'employee.delete':'Suppression définitive d’une serveuse','profile.delete':'Suppression définitive d’un compte',
 };
 
 const normalizedNote = (note: string) => note.trim().replace(/\s*·\s*$/u, '').replace(/\s+/gu, ' ');
@@ -42,7 +43,7 @@ export function resolveCommand(item: QueuedCommand, data: Data): Command {
 }
 
 export function applyLocalCommand(data: Data, item: QueuedCommand, profile: Profile): Data {
-  if (item.command.type === 'profile.role') return data;
+  if (item.command.type === 'profile.role' || item.command.type === 'profile.delete') return data;
   let sequence = 0;
   // Stable IDs let later offline operations refer to newly created debts after a reload.
   const command = item.command.type === 'debt.settle' && item.debtReference
@@ -50,12 +51,16 @@ export function applyLocalCommand(data: Data, item: QueuedCommand, profile: Prof
   return applyCommand(data, command, profile, { uid: () => `local:${item.id}:${sequence++}`, now: item.createdAt });
 }
 
-export function projectPending(data: Data, items: QueuedCommand[], profile: Profile): { data: Data; blocked?: { id: string; error: string } } {
+export function projectPending(data: Data, items: QueuedCommand[], profile: Profile): { data: Data; blocked?: { id: string; error: string }; blockedItems: { id: string; error: string }[] } {
   let projected: Data = { ...data, pendingOperations: items.length };
+  const blockedItems: { id: string; error: string }[] = [];
+  // Une opération refusée est mise de côté, jamais appliquée : les actions
+  // indépendantes continuent. Une action qui dépendait vraiment d'elle
+  // échouera à son tour avec son propre message clair.
   for (const item of items) {
-    if (item.error) return { data: projected, blocked: { id: item.id, error: item.error } };
+    if (item.error) { blockedItems.push({ id: item.id, error: item.error }); continue; }
     try { projected = applyLocalCommand(projected, item, profile); }
-    catch (error) { return { data: projected, blocked: { id: item.id, error: error instanceof Error ? error.message : 'Opération à vérifier.' } }; }
+    catch (error) { blockedItems.push({ id: item.id, error: error instanceof Error ? error.message : 'Opération à vérifier.' }); }
   }
-  return { data: projected };
+  return { data: projected, blocked: blockedItems[0], blockedItems };
 }

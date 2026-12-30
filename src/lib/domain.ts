@@ -205,6 +205,18 @@ export function applyCommand(source: Data, command: Command, profile: Profile, o
       Object.assign(e, { releaseStatus: 'rejected', releaseDecidedBy: profile.id, releaseDecidedAt: now, releaseRejectionReason: reason });
       detail = `${e.name} — ${reason}`; break;
     }
+    case 'employee.delete': {
+      ensure(profile.role === 'admin', 'Seul l’administrateur peut supprimer définitivement une serveuse.');
+      const c = command.payload; const e = employeeOf(data, c.id); const reason = c.reason.trim();
+      ensure(reason.length >= 3 && reason.length <= 500, 'Indiquez le motif de la suppression (3 à 500 caractères).');
+      ensure(e.name !== 'Serveuse supprimée', 'Cette serveuse est déjà supprimée.');
+      // Suppression définitive de l'identité, conservation anonymisée des
+      // ventes, points, dettes et rapports passés : aucun solde fantôme.
+      detail = `${e.name} — ${reason}`;
+      Object.assign(e, { name: 'Serveuse supprimée', phone: '', sponsor: '', status: 'departed', departedOn: e.departedOn || today(), departureReason: reason, releaseStatus: 'approved' });
+      break;
+    }
+    case 'profile.delete': throw new Error('La suppression d’un compte nécessite une connexion en ligne.');
     case 'employee.salary': {
       if(modern) ensure(!data.payPeriods?.some(p=>p.employeeId===command.payload.id&&p.status==='open'),'Clôturez les périodes ouvertes avant de modifier le salaire.');
       integer(command.payload.salary, 'Salaire'); const e = employeeOf(data, command.payload.id); e.salary = command.payload.salary; detail = e.name; break;

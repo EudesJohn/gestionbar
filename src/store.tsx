@@ -63,7 +63,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const projected = projectPending(snapshot.data, list, snapshot.profile);
     stateRef.current = { data: projected.data, profile: snapshot.profile };
     setData(projected.data); setProfile(snapshot.profile); setProfiles(snapshot.profiles);
-    setPending(list.map(item => projected.blocked?.id === item.id ? { ...item, error: projected.blocked.error } : item));
+    setPending(list.map(item => { const b = projected.blockedItems.find(x => x.id === item.id); return b ? { ...item, error: b.error } : item; }));
   }, []);
   const setAuthentication = useCallback((ready: boolean) => { authenticated.current = ready; setNeedsAuthentication(!ready); }, []);
   const signOut = useCallback(async () => {
@@ -140,10 +140,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const list = await listQueue(who);
       for (const item of list) {
         if (who !== owner.current || token !== generation.current) return;
-        if (item.error) { setError(`Une opération doit être vérifiée : ${safeError(item.error)}`); break; }
+        if (item.error) { setError(`Une opération doit être vérifiée : ${safeError(item.error)} Vous pouvez continuer vos autres saisies.`); continue; }
         let command: Command;
         try { command = resolveCommand(item, remote.data); }
-        catch (e) { await updateQueue(who, item.id, (e as Error).message); break; }
+        catch (e) { await updateQueue(who, item.id, (e as Error).message); continue; }
         // Never change the payload of a request whose server response may have been lost.
         if (!item.serverCommand) await saveQueuedCommand(who, { ...item, serverCommand: command });
         const { error: rpcError, status } = await supabase.rpc('apply_command', { p_id: item.id, p_command: command });
@@ -151,7 +151,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const failure = new RemoteError(rpcError.message, status, rpcError.code);
           if (expired(failure) || denied(failure) || transient(failure)) throw failure;
           await updateQueue(who, item.id, failure.message);
-          setError(`Une opération reste à vérifier : ${safeError(failure.message)}`); break;
+          setError(`Une opération reste à vérifier : ${safeError(failure.message)} Vos autres opérations continuent.`); continue;
         }
         remote = await readRemote();
         if (who !== owner.current || token !== generation.current) return;
@@ -314,7 +314,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (supabase && command.type === 'sheet.create' && command.payload.managerAssignment === 'connected' && current.data.connectedManagerVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
     if (supabase && (command.type === 'product.create' || command.type === 'product.update') && (command.payload.priceQuantity ?? 1) > 1 && current.data.pricingVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
     if (supabase && base.current && !hasOfflineAccess(base.current)) throw new Error('Renouvelez votre accès avec une connexion Internet.');
-    if (supabase && command.type === 'profile.role' && (!navigator.onLine || !authenticated.current)) throw new Error('La modification des droits nécessite une connexion Internet et une session active.');
+    if (supabase && (command.type === 'profile.role' || command.type === 'profile.delete' || command.type === 'employee.delete') && (!navigator.onLine || !authenticated.current)) throw new Error('Cette action nécessite une connexion Internet et une session active.');
+    if (supabase && (command.type === 'employee.delete' || command.type === 'profile.delete') && current.data.deletionVersion !== 1) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
     if (supabase && (command.type.startsWith('manager.') || (command.type === 'sheet.create' && command.payload.mode === 'amount')) && current.data.calculationVersion !== 3) throw new Error('Actualisez l’application ou reconnectez-vous pour continuer.');
     if (!supabase) {
       const next = applyCommand(current.data, command, current.profile);
@@ -322,14 +323,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await saveSnapshot('demo', snapshot); await showSnapshot(snapshot, 'demo'); return 'saved';
     }
     const list = await listQueue(who);
-    if (projectPending(base.current!.data, list, current.profile).blocked) throw new Error('Vérifiez d’abord l’opération refusée dans les opérations en attente.');
+    // Une ancienne opération refusée ne paralyse plus les actions
+    // indépendantes : la nouvelle action est vérifiée ci-dessous sur les
+    // données projetées sans l'opération refusée.
     const createdAt = new Date(Math.max(Date.now(), Date.parse(list.at(-1)?.createdAt || '') + 1 || 0)).toISOString();
     const item: QueuedCommand = { id: uid(), command, createdAt };
     if (command.type === 'debt.settle' && !base.current!.data.debts.some(d => d.id === command.payload.id)) {
       const debt = current.data.debts.find(d => d.id === command.payload.id);
       if (debt) item.debtReference = referenceForDebt(current.data, debt);
     }
-    if (command.type !== 'profile.role') applyLocalCommand(current.data, item, current.profile);
+    if (command.type !== 'profile.role' && command.type !== 'profile.delete') applyLocalCommand(current.data, item, current.profile);
     await addQueue(who, item); await showSnapshot(base.current!, who);
     broadcast.current?.postMessage({ owner: who });
     if (navigator.onLine && authenticated.current) await synchronize();
@@ -397,8 +400,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const discard = async (id: string) => exclusive(async () => {
     const who = owner.current; const list = await listQueue(who); const row = list.find(q => q.id === id);
     if (!row || !base.current) return;
-    const blocked = projectPending(base.current.data, list, base.current.profile).blocked;
-    if (!row.error && (row.serverCommand || blocked?.id !== id)) return;
+    const blockedIds = projectPending(base.current.data, list, base.current.profile).blockedItems.map(b => b.id);
+    if (!row.error && !blockedIds.includes(id)) return;
     await deleteQueue(who, id); await showSnapshot(base.current, who); setError('');
     broadcast.current?.postMessage({ owner: who });
   });

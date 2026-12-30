@@ -130,6 +130,7 @@ export interface Data {
   inventoryCycleVersion?: number;
   consignmentVersion?: number;
   approvalVersion?: number;
+  deletionVersion?: number;
   consignments?: Consignment[];
   operations?: OperationRecord[];
   payslipArchives?: Payslip[];
@@ -198,6 +199,8 @@ export type Command =
   | { type: 'day.products'; payload: { date: string; productTotals: { productId: string; sold: number; casesSold: number }[] } }
   | { type: 'settings.update'; payload: Settings }
   | { type: 'profile.role'; payload: { id: string; role: Role } }
+  | { type: 'employee.delete'; payload: { id: string; reason: string } }
+  | { type: 'profile.delete'; payload: { id: string; reason: string } }
   | CustodyCommand;
 export type CustodyCommand =
   | { type: 'manager.allocate'; payload: { id: string; managerId: string; date: string; expected: number; sobebra: number; other: number; note: string } }

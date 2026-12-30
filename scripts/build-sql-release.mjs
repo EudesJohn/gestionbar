@@ -71,6 +71,7 @@ const stages = [
   { file: '202612290027_friendly_errors.sql', installed: [`position('operation_mode()=''rollback''' in pg_get_functiondef('public.classify_manager_ledger_family()'::regprocedure))>0`] },
   { file: '202612290028_consignments.sql', installed: [table('consignments'),column('stock_movements','consignment_id'),column('inventory_lines','consigned'),routine('apply_command_pre_consignment(uuid,jsonb)'),routine('apply_command_consignment(uuid,jsonb)'),routine('get_snapshot_pre_consignment()')] },
   { file: '202612290029_approvals.sql', installed: [column('stock_movements','approval_status'),column('consignments','approval_status'),column('bar_settings','approvals_since'),routine('apply_command_pre_approval(uuid,jsonb)'),routine('apply_command_approval(uuid,jsonb)'),routine('get_snapshot_pre_approval()')] },
+  { file: '202612300030_permanent_deletion.sql', installed: [table('deletion_log'),routine('apply_command_deletion(uuid,jsonb)')] },
 ];
 
 function migrationBody(sql, name) {
@@ -81,7 +82,7 @@ function migrationBody(sql, name) {
 }
 
 export async function buildSqlRelease() {
-  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 029.
+  const sections = [`-- COMPTOIR : livraison SQL complete, migrations 006 a 030.
 -- Fichier genere par : npm run build:sql
 -- Source de reference : supabase/migrations/*.sql. Ne pas modifier cette copie.
 -- A executer integralement dans Supabase SQL Editor, avec le role postgres.
@@ -162,7 +163,7 @@ commit;
 
 -- Ces controles utilisent uniquement des fonctions de calcul : aucune donnee fictive.
 select
-    'Livraison SQL 006 a 029 terminee' as resultat,
+    'Livraison SQL 006 a 030 terminee' as resultat,
    not exists(select 1 from information_schema.columns where table_schema='public' and table_name='bar_settings' and column_name='closing_time') as heure_cloture_supprimee_ok,
    public.priced_amount(3, 1000, 3) = 1000 as lot_trois_ok,
    public.priced_amount(6, 1000, 3) = 2000 as lot_six_ok,

@@ -18,6 +18,7 @@ export function safeError(message: string): string {
   if (/SESSION_EXPIRED|SESSION_REVOKED|JWT expired|Invalid JWT/i.test(text)) return 'Votre session a expiré. Reconnectez-vous : vos opérations en attente sont conservées sur cet appareil.';
   if (/RATE_LIMITED|too many requests/i.test(text)) return 'Trop de demandes en peu de temps. Patientez un instant, puis réessayez.';
   if (/query returned no rows|no_data_found|P0002/i.test(text)) return 'Une information nécessaire à cette opération est introuvable. Vérifiez votre connexion, actualisez l’application, puis réessayez : l’opération reste conservée sur cet appareil.';
+  if (/postérieur au précédent inventaire/i.test(text)) return 'Ce comptage est daté avant le précédent inventaire. Retirez cette opération refusée, puis refaites le comptage avec la date d’aujourd’hui ou une date après le précédent inventaire.';
   if (/duplicate key|already exists|unique constraint/i.test(text)) return 'Cette opération semble déjà enregistrée. Actualisez l’application pour vérifier avant de réessayer.';
   if (/foreign key|violates|constraint|check constraint/i.test(text)) return 'Les informations saisies ne sont pas cohérentes avec les données existantes. Vérifiez la saisie, puis réessayez.';
   if (/invalid input syntax|invalid uuid|invalid date|out of range/i.test(text)) return 'Une information saisie n’est pas au bon format. Vérifiez la saisie, puis réessayez.';

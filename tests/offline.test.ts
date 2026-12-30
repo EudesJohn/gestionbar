@@ -73,14 +73,38 @@ describe('offline business operations and ordered synchronization', () => {
     expect(applyLocalCommand(remote, payment, admin).debts.find(d => d.id === remoteDebt.id)?.balance).toBe(1000);
     expect(resolveCommand({ ...payment, serverCommand: resolved }, emptyData())).toEqual(resolved);
   });
-  it('stops dependent projections at a refused operation and never spends unavailable stock', () => {
+  it('met une opération refusée de côté sans paralyser les actions indépendantes', () => {
     const source = fixture();
-    const items = [queued({ type: 'stock.supply', payload: { productId: 'product', quantity: 5, date: today(), note: 'Livraison' } }), queued({ type: 'stock.inventory', payload: { productId: 'product', actual: 1, date: today(), note: 'Comptage' } })];
-    items[0].error = 'Opération refusée par le serveur';
-    expect(projectPending(source, items, admin)).toMatchObject({ data: { products: [{ stock: 100 }] }, blocked: { id: items[0].id } });
-    delete items[0].error;
+    source.debts.push({ id: 'debt-500', employeeId: 'employee', date: today(), kind: 'shortage', amount: 500, balance: 500, note: 'Manquant' });
+    const comptage = queued({ type: 'inventory.record', payload: { id: crypto.randomUUID(), date: today(), kind: 'control', note: 'Comptage refusé', lines: [{ productId: 'product', actual: 1 }] } });
+    comptage.error = 'Ce comptage est daté avant le précédent inventaire.';
+    const liberation = queued({ type: 'employee.depart', payload: { id: 'employee', date: today(), reason: 'Départ décidé' } });
+    const result = projectPending(source, [comptage, liberation], admin);
+    expect(result.blockedItems.map(b => b.id)).toEqual([comptage.id]);
+    // La libération indépendante passe, la dette de 500 reste, le stock n'est pas touché par le comptage refusé.
+    expect(result.data.employees[0].status).toBe('departed');
+    expect(result.data.debts.find(d => d.id === 'debt-500')?.balance).toBe(500);
+    expect(result.data.products[0].stock).toBe(100);
+    // Même chose côté gérant : sa demande de libération n'est pas paralysée.
+    const demande = projectPending(source, [comptage, queued({ type: 'employee.depart', payload: { id: 'employee', date: today(), reason: 'Départ décidé' } })], manager);
+    expect(demande.data.employees[0].releaseStatus).toBe('pending');
     const tooMuch = queued({ type: 'manager.entrust', payload: { id: crypto.randomUUID(), managerId: manager.id, date: today(), note: 'Remise', lines: [{ productId: 'product', quantity: 101 }] } });
     expect(projectPending(source, [tooMuch], admin).blocked?.error).toContain('Stock insuffisant');
-    expect(projectPending(source, items, manager).blocked?.error).toContain('rôle');
+  });
+});
+
+describe('suppression définitive (administration)', () => {
+  it('anonymise la serveuse, conserve dette et historique, refuse le gérant', () => {
+    const source = fixture();
+    source.employees[0].phone = '0100000000'; source.employees[0].sponsor = 'Parrain';
+    source.debts.push({ id: 'd500', employeeId: 'employee', date: today(), kind: 'shortage', amount: 500, balance: 500, note: 'Manquant' });
+    const cmd = queued({ type: 'employee.delete', payload: { id: 'employee', reason: 'Départ définitif' } });
+    expect(() => applyLocalCommand(source, cmd, manager)).toThrow('rôle');
+    const after = applyLocalCommand(source, cmd, admin);
+    expect(after.employees[0].name).toBe('Serveuse supprimée');
+    expect(after.employees[0].phone).toBe('');
+    expect(after.employees[0].status).toBe('departed');
+    expect(after.debts.find(d => d.id === 'd500')?.balance).toBe(500);
+    expect(() => applyLocalCommand(after, cmd, admin)).toThrow('déjà supprimée');
   });
 });
